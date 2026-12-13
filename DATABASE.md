@@ -56,6 +56,24 @@ Deleting a category moves its expenses to **Other** first.
 An admin signs in with their username; behind the scenes it maps to the email `<username>@budget-tracker.local`.
 Passwords are stored only as bcrypt hashes by Supabase Auth.
 
+## How the tables link
+
+Every expense points to a category:
+
+```
+expenses.category  ──►  categories.name
+```
+
+This is a foreign key (`expenses_category_fkey`), so the database refuses an expense whose category doesn't exist.
+Renaming a category updates its expenses automatically (`on update cascade`).
+Check that nothing is unlinked (should return 0):
+
+```sql
+select count(*) from public.expenses e
+left join public.categories c on c.name = e.category
+where c.name is null;
+```
+
 ## Functions
 
 | Function | Who can call it | What it does |
@@ -133,3 +151,32 @@ limit 1;
 ```
 
 On 13 Dec 2026: **Groceries at the co-op, 12.350 KD (Shopping)**.
+
+**How much did I spend in each category this month, including the ones I spent nothing on?** *(needs both tables)*
+
+`expenses` alone can't show a category with no spending, because there's no row for it.
+Starting from `categories` and joining `expenses` lists every category, even the empty ones.
+
+```sql
+select c.name as category,
+       count(e.id) as expenses,
+       coalesce(sum(e.fils), 0) / 1000.0 as kd
+from public.categories c
+left join public.expenses e
+  on e.category = c.name
+ and date_trunc('month', e.date) = date_trunc('month', current_date)
+group by c.name, c.position
+order by c.position;
+```
+
+On 13 Dec 2026:
+
+| Category | Expenses | Spent |
+|---|---|---|
+| Food | 2 | 8.250 KD |
+| Transport | 2 | 7.000 KD |
+| Bills | 1 | 8.000 KD |
+| Shopping | 1 | 12.350 KD |
+| Health | 0 | 0.000 KD |
+| Fun | 0 | 0.000 KD |
+| Other | 0 | 0.000 KD |
