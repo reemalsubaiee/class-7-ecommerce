@@ -111,6 +111,26 @@ Don't store private money data this way.
 Supabase's own email sign-up is still switched on. Accounts made that way are not admins and can't change categories.
 To turn it off: Dashboard → Authentication → Sign In / Providers → "Allow new users to sign up".
 
+## Security check (Supabase advisor, 13 Dec 2026)
+
+Supabase's security advisor gave 3 warnings and no errors. In plain words:
+
+1. **People who aren't signed in can run three special functions.**
+   `is_admin()`, `admin_exists()` and `create_first_admin()` run with extra database powers, and anyone with the app's public key can call them.
+   *Is this OK?* Yes, on purpose. The Admin page needs them before anyone signs in: to know whether to show the setup form, and to create the first admin.
+   They're safe because `is_admin()` and `admin_exists()` only answer true or false, and `create_first_admin()` refuses as soon as one admin exists.
+   *Could be tighter:* now that the admin exists, `create_first_admin()` could be removed or locked so nobody can call it at all.
+
+2. **Signed-in users can run the same three functions.**
+   Same functions as warning 1, but for people who are signed in. Same reasons, same answer: it's intended, and each function protects itself.
+
+3. **Leaked-password protection is off.**
+   Supabase can refuse passwords that have already shown up in data breaches (it checks them against HaveIBeenPwned). That check is switched off.
+   Our own password rules still apply to the admin account, but a strong-looking password can still be one that has leaked.
+   *Fix:* Dashboard → Authentication → Passwords → turn on leaked-password protection (this may need a paid Supabase plan).
+
+The advisor doesn't warn about it, but remember that `expenses` and `settings` are open to anyone with the app by design (see *Who can do what* above).
+
 ## Live updates
 
 `expenses`, `categories` and `settings` are in the `supabase_realtime` publication, so every open tab refreshes within a second when the data changes.
