@@ -27,12 +27,9 @@ export type State = {
   categories: string[];
   /** Monthly budget in fils. 0 means no budget set. */
   monthlyBudget: number;
-  /** Pretend admin session, kept in this browser only. Not real security. */
-  adminLoggedIn: boolean;
 };
 
 const KEY = "budget-tracker:v1";
-const ADMIN_KEY = "budget-tracker:admin";
 export const DEFAULT_CATEGORIES = ["Food", "Transport", "Bills", "Shopping", "Health", "Fun", "Other"];
 export const FALLBACK_CATEGORY = "Other";
 
@@ -53,19 +50,11 @@ let sync: Sync = { mode: "local", status: "loading" };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
-function readAdmin() {
-  try {
-    return window.localStorage.getItem(ADMIN_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 function init(): State {
   const sb = getSupabase();
   if (sb) {
     sync = { mode: "supabase", status: "loading" };
-    cache = { expenses: [], categories: DEFAULT_CATEGORIES, monthlyBudget: 0, adminLoggedIn: readAdmin() };
+    cache = { expenses: [], categories: DEFAULT_CATEGORIES, monthlyBudget: 0 };
     void refresh();
     listenForChanges();
     return cache;
@@ -74,18 +63,17 @@ function init(): State {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) {
-      cache = { expenses: sampleExpenses(), categories: DEFAULT_CATEGORIES, monthlyBudget: 300_000, adminLoggedIn: readAdmin() };
+      cache = { expenses: sampleExpenses(), categories: DEFAULT_CATEGORIES, monthlyBudget: 300_000 };
     } else {
       const p = JSON.parse(raw) as Partial<State>;
       cache = {
         expenses: Array.isArray(p.expenses) ? p.expenses : [],
         categories: Array.isArray(p.categories) && p.categories.length ? p.categories : DEFAULT_CATEGORIES,
         monthlyBudget: typeof p.monthlyBudget === "number" && p.monthlyBudget >= 0 ? p.monthlyBudget : 0,
-        adminLoggedIn: readAdmin() || p.adminLoggedIn === true,
       };
     }
   } catch {
-    cache = { expenses: sampleExpenses(), categories: DEFAULT_CATEGORIES, monthlyBudget: 300_000, adminLoggedIn: false };
+    cache = { expenses: sampleExpenses(), categories: DEFAULT_CATEGORIES, monthlyBudget: 300_000 };
   }
   return cache;
 }
@@ -104,9 +92,6 @@ function write(next: State) {
       // Storage blocked or full: keep working in memory.
     }
   }
-  try {
-    window.localStorage.setItem(ADMIN_KEY, next.adminLoggedIn ? "1" : "0");
-  } catch {}
   emit();
 }
 
@@ -207,7 +192,6 @@ export function refresh(): Promise<void> {
       expenses: (ex.data as ExpenseRow[]).map(fromRow),
       categories: cats.data?.length ? cats.data.map((c) => c.name as string) : DEFAULT_CATEGORIES,
       monthlyBudget: settings.data?.monthly_budget ?? 0,
-      adminLoggedIn: read().adminLoggedIn,
     };
     setSync({ mode: "supabase", status: "ready" });
   })()
@@ -294,19 +278,7 @@ export function setMonthlyBudget(fils: number) {
   persist({ ...read(), monthlyBudget: value }, [() => db().from("settings").upsert({ id: 1, monthly_budget: value })]);
 }
 
-// ---------- admin ----------
-
-export const DEMO_ADMIN = { username: "admin", password: "REMOVED" };
-
-export function adminLogin(username: string, password: string) {
-  const ok = username.trim() === DEMO_ADMIN.username && password === DEMO_ADMIN.password;
-  if (ok) write({ ...read(), adminLoggedIn: true });
-  return ok;
-}
-
-export function adminLogout() {
-  write({ ...read(), adminLoggedIn: false });
-}
+// ---------- categories (admin only: the database refuses changes from anyone else) ----------
 
 const categoryRows = (names: string[]) => names.map((name, position) => ({ name, position }));
 

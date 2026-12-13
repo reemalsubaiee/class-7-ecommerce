@@ -1,12 +1,10 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { PASSWORD_RULES, createFirstAdmin, passwordProblem, signIn, signOut, useAuth } from "@/lib/auth";
 import {
-  DEMO_ADMIN,
   FALLBACK_CATEGORY,
   addCategory,
-  adminLogin,
-  adminLogout,
   clearAll,
   deleteCategory,
   kd,
@@ -20,25 +18,52 @@ import { BTN, BTN_GHOST, BTN_PRI, Card, INPUT, Skeleton } from "./ui";
 
 export function Admin() {
   const s = useStore();
-  if (!s) return <Skeleton />;
-  return s.adminLoggedIn ? <Dashboard s={s} /> : <Login />;
+  const auth = useAuth();
+  if (!s || auth.status === "loading") return <Skeleton />;
+  if (auth.status === "unavailable") {
+    return (
+      <Card className="mx-auto max-w-md space-y-2">
+        <h1 className="text-[32px] font-semibold leading-tight">Admin</h1>
+        <p className="text-mute">Admin sign-in needs Supabase. Add your project keys to .env.local and restart the app.</p>
+      </Card>
+    );
+  }
+  if (auth.status === "needs-setup") return <AccountForm mode="setup" />;
+  if (auth.status === "signed-out") return <AccountForm mode="login" />;
+  return <Dashboard s={s} username={auth.username} />;
 }
 
-function Login() {
+function AccountForm({ mode }: { mode: "setup" | "login" }) {
+  const setup = mode === "setup";
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [show, setShow] = useState(false);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const strength = setup && pass ? passwordProblem(pass) : null;
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!adminLogin(user, pass)) setError("Wrong username or password.");
+    if (setup && pass !== confirm) return setError("The two passwords don't match.");
+    setBusy(true);
+    setError("");
+    const err = setup ? await createFirstAdmin(user, pass) : await signIn(user, pass);
+    setBusy(false);
+    if (err) setError(err);
   }
+
+  const clear = () => setError("");
 
   return (
     <form onSubmit={submit} className="mx-auto max-w-sm space-y-4 rounded-2xl border border-line bg-card p-6" noValidate>
       <div>
-        <h1 className="text-[32px] font-semibold leading-tight">Admin login</h1>
-        <p className="text-sm text-mute">Pretend login for the demo — no real accounts.</p>
+        <h1 className="text-[32px] font-semibold leading-tight">{setup ? "Create the admin account" : "Admin login"}</h1>
+        <p className="text-sm text-mute">
+          {setup
+            ? "There's no admin yet. The first account you create here becomes the admin; after that this form disappears."
+            : "Sign in with your admin username and password."}
+        </p>
       </div>
       <label className="block text-sm font-medium">
         Username
@@ -47,7 +72,7 @@ function Login() {
           value={user}
           onChange={(e) => {
             setUser(e.target.value);
-            setError("");
+            clear();
           }}
           className={`${INPUT} mt-1 font-normal`}
         />
@@ -55,31 +80,66 @@ function Login() {
       <label className="block text-sm font-medium">
         Password
         <input
-          type="password"
-          autoComplete="current-password"
+          type={show ? "text" : "password"}
+          autoComplete={setup ? "new-password" : "current-password"}
           value={pass}
           onChange={(e) => {
             setPass(e.target.value);
-            setError("");
+            clear();
           }}
           className={`${INPUT} mt-1 font-normal`}
         />
+      </label>
+      {setup && (
+        <>
+          <label className="block text-sm font-medium">
+            Confirm password
+            <input
+              type={show ? "text" : "password"}
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => {
+                setConfirm(e.target.value);
+                clear();
+              }}
+              className={`${INPUT} mt-1 font-normal`}
+            />
+          </label>
+          <div className="rounded-lg bg-soft p-3 text-[13px]" aria-live="polite">
+            <p className="mb-1 font-semibold">Your password must have:</p>
+            <ul className="space-y-0.5">
+              {PASSWORD_RULES.map((r) => {
+                const ok = r.test(pass);
+                return (
+                  <li key={r.label} className={ok ? "text-good" : "text-mute"}>
+                    <span aria-hidden className="mr-1.5 inline-block w-3">{ok ? "✓" : "•"}</span>
+                    {r.label}
+                    <span className="sr-only">{ok ? " (done)" : " (missing)"}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            {pass && confirm && pass !== confirm && <p className="mt-1 text-accent">✕ The two passwords don&apos;t match.</p>}
+          </div>
+        </>
+      )}
+      <label className="flex items-center gap-2 text-sm text-mute">
+        <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} className="h-4 w-4" />
+        Show password
       </label>
       {error && (
         <p role="alert" className="text-sm text-accent">
           ✕ {error}
         </p>
       )}
-      <button className={`${BTN_PRI} w-full`}>Log in</button>
-      <p className="rounded-lg bg-soft p-3 text-[13px] text-mute">
-        Demo credentials: <code className="font-mono">{DEMO_ADMIN.username}</code> /{" "}
-        <code className="font-mono">{DEMO_ADMIN.password}</code>
-      </p>
+      <button className={`${BTN_PRI} w-full`} disabled={busy || (setup && !!strength)}>
+        {busy ? "Please wait…" : setup ? "Create account and sign in" : "Log in"}
+      </button>
     </form>
   );
 }
 
-function Dashboard({ s }: { s: State }) {
+function Dashboard({ s, username }: { s: State; username: string }) {
   const [newCat, setNewCat] = useState("");
   const [catError, setCatError] = useState("");
   const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null);
@@ -108,9 +168,9 @@ function Dashboard({ s }: { s: State }) {
       <div className="flex flex-wrap items-end gap-4">
         <div>
           <h1 className="text-[clamp(32px,5vw,48px)] font-semibold leading-[1.05] tracking-tight">Admin</h1>
-          <p className="text-mute">Signed in as admin · demo mode</p>
+          <p className="text-mute">Signed in as {username}</p>
         </div>
-        <button onClick={adminLogout} className={`${BTN_GHOST} ml-auto`}>
+        <button onClick={() => void signOut()} className={`${BTN_GHOST} ml-auto`}>
           Log out
         </button>
       </div>

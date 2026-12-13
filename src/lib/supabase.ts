@@ -15,6 +15,6 @@ let client: SupabaseClient | null = null;
 /** The browser Supabase client, or null when not configured (the app then uses localStorage). */
 export function getSupabase(): SupabaseClient | null {
   if (!supabaseConfigured) return null;
-  client ??= createClient(url, key, { auth: { persistSession: false } });
+  client ??= createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
   return client;
 }
