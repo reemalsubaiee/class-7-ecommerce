@@ -12,6 +12,10 @@ The SQL that builds everything lives in this repo:
 
 Run `schema.sql` first, then `admin.sql` (Supabase Dashboard → SQL Editor).
 
+The artifact version ([`artifact/index.html`](artifact/index.html)) can't contact supabase.co itself.
+It reads and saves through the viewer's own **Supabase connector** in Claude (tool `execute_sql`), so it shows the same data for someone who has that connector, which means only the owner.
+Anyone else gets the browser-only copy with the demo login.
+
 ## Tables
 
 ### `expenses` — one row per thing you spent money on
