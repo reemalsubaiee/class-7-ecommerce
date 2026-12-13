@@ -2,9 +2,13 @@
 -- Run this once in your Supabase project: Dashboard → SQL Editor → New query → paste → Run.
 -- Safe to run again: it only creates what is missing.
 --
--- Data model: one shared list of expenses (no real user accounts).
+-- Data model: one shared list of expenses. See DATABASE.md for the full picture.
 -- The policies below let anyone with the project's publishable/anon key read and write.
 -- That is fine for a class demo, but don't store real private money data this way.
+--
+-- Run admin.sql after this file. It adds real admin accounts (Supabase Auth),
+-- the password standard, and replaces the open policy on categories so only
+-- admins can add, rename or delete them. Expenses and settings stay open.
 
 -- Categories ---------------------------------------------------------------
 create table if not exists public.categories (
@@ -50,6 +54,7 @@ values
 on conflict (id) do nothing;
 
 -- Row Level Security: open read/write for the demo -------------------------
+-- (admin.sql later drops demo_open_access on categories and makes it admin-only.)
 alter table public.categories enable row level security;
 alter table public.expenses enable row level security;
 alter table public.settings enable row level security;
