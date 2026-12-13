@@ -24,7 +24,7 @@ Run `schema.sql` first, then `admin.sql` (Supabase Dashboard → SQL Editor).
 | `category` | text | Links to `categories.name`. Renaming a category updates its expenses automatically. |
 | `date` | date | The day you spent it |
 | `created_at` | bigint | When the row was added, in milliseconds since 1970 (JavaScript time) |
-| `sample` | boolean | `true` for the three example rows, `false` for real ones |
+| `sample` | boolean | `true` for the example rows `schema.sql` adds, `false` for real ones |
 
 Index: `expenses_date_idx` on `date` (newest first), used by the list and the monthly totals.
 
@@ -117,16 +117,22 @@ To turn it off: Dashboard → Authentication → Sign In / Providers → "Allow 
 
 ## Current data (13 Dec 2026)
 
-| Date | Description | Amount | Category | Sample |
-|---|---|---|---|---|
-| 10 Dec | Groceries at the co-op | 12.350 KD | Shopping | no |
-| 11 Dec | Petrol fill-up | 5.000 KD | Transport | no |
-| 12 Dec | Talabat dinner | 4.750 KD | Food | no |
-| 13 Dec | Lunch at a café | 3.500 KD | Food | yes |
-| 13 Dec | Uber | 2.000 KD | Transport | yes |
-| 13 Dec | Phone bill | 8.000 KD | Bills | yes |
+On 13 Dec 2026 the `expenses` table was emptied and rebuilt with 10 realistic rows from the past week (none are samples):
 
-Monthly budget: 300.000 KD. One admin account.
+| Date | Description | Amount | Category |
+|---|---|---|---|
+| Sun 6 Dec | Groceries at the co-op | 14.200 KD | Shopping |
+| Mon 7 Dec | Phone bill | 8.000 KD | Bills |
+| Tue 8 Dec | Karak and sandwich at work | 1.250 KD | Food |
+| Wed 9 Dec | Petrol fill-up | 5.000 KD | Transport |
+| Wed 9 Dec | Pharmacy: vitamins | 6.750 KD | Health |
+| Thu 10 Dec | Cinema tickets | 7.000 KD | Fun |
+| Fri 11 Dec | Electricity and water bill | 3.600 KD | Bills |
+| Sat 12 Dec | Talabat dinner | 4.750 KD | Food |
+| Sun 13 Dec | Lunch at a café | 3.500 KD | Food |
+| Sun 13 Dec | Uber | 2.000 KD | Transport |
+
+Total: 56.050 KD. Monthly budget: 300.000 KD. One admin account.
 
 ## Questions the data answers
 
@@ -138,7 +144,7 @@ from public.expenses
 where date = current_date;
 ```
 
-On 13 Dec 2026: **13.500 KD**.
+On 13 Dec 2026: **5.500 KD** (lunch and an Uber).
 
 **What was my biggest spend this month?**
 
@@ -150,7 +156,7 @@ order by fils desc
 limit 1;
 ```
 
-On 13 Dec 2026: **Groceries at the co-op, 12.350 KD (Shopping)**.
+On 13 Dec 2026: **Groceries at the co-op, 14.200 KD (Shopping)**.
 
 **How much did I spend in each category this month, including the ones I spent nothing on?** *(needs both tables)*
 
@@ -173,10 +179,12 @@ On 13 Dec 2026:
 
 | Category | Expenses | Spent |
 |---|---|---|
-| Food | 2 | 8.250 KD |
+| Food | 3 | 9.500 KD |
 | Transport | 2 | 7.000 KD |
-| Bills | 1 | 8.000 KD |
-| Shopping | 1 | 12.350 KD |
-| Health | 0 | 0.000 KD |
-| Fun | 0 | 0.000 KD |
+| Bills | 2 | 11.600 KD |
+| Shopping | 1 | 14.200 KD |
+| Health | 1 | 6.750 KD |
+| Fun | 1 | 7.000 KD |
 | Other | 0 | 0.000 KD |
+
+Answer: nothing went on **Other** this month; **Shopping** was the biggest category.
