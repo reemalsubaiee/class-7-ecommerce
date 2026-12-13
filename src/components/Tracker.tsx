@@ -13,12 +13,14 @@ import {
   sum,
   today,
   updateExpense,
+  PAYMENT_METHODS,
+  isPaymentMethod,
   useStore,
   type Expense,
 } from "@/lib/store";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
-type Form = { description: string; amount: string; category: string; date: string };
+type Form = { description: string; amount: string; category: string; date: string; paidWith: string };
 
 export function Tracker() {
   const s = useStore();
@@ -33,7 +35,7 @@ export function Tracker() {
 
   const t = today();
   const thisMonth = monthKey(t);
-  const f: Form = form ?? { description: "", amount: "", category: s.categories[0] ?? "Other", date: t };
+  const f: Form = form ?? { description: "", amount: "", category: s.categories[0] ?? "Other", date: t, paidWith: "" };
   const one = filter !== "All";
   const list = one ? s.expenses.filter((e) => e.category === filter) : s.expenses;
   const todayList = list.filter((e) => e.date === t);
@@ -58,18 +60,24 @@ export function Tracker() {
     if (!f.description.trim()) return setError("Add a short description, like “Lunch at a café”.");
     if (fils === null) return setError("Enter an amount above 0, like 3.500.");
     if (!f.date) return setError("Pick a date.");
-    const data = { description: f.description.trim(), fils, category: f.category, date: f.date };
+    const data = {
+      description: f.description.trim(),
+      fils,
+      category: f.category,
+      date: f.date,
+      paidWith: isPaymentMethod(f.paidWith) ? f.paidWith : null,
+    };
     if (editingId) updateExpense(editingId, data);
     else addExpense(data);
     setEditingId(null);
-    setForm({ description: "", amount: "", category: f.category, date: f.date });
+    setForm({ description: "", amount: "", category: f.category, date: f.date, paidWith: f.paidWith });
     document.getElementById("desc")?.focus();
   }
 
   function edit(e: Expense) {
     setEditingId(e.id);
     setError("");
-    setForm({ description: e.description, amount: (e.fils / 1000).toFixed(3), category: e.category, date: e.date });
+    setForm({ description: e.description, amount: (e.fils / 1000).toFixed(3), category: e.category, date: e.date, paidWith: e.paidWith ?? "" });
     const el = document.getElementById("desc");
     el?.focus();
     el?.scrollIntoView({ block: "center" });
@@ -196,10 +204,21 @@ export function Tracker() {
                 </select>
               </label>
             </div>
-            <label className="block text-sm font-medium">
-              Date
-              <input type="date" value={f.date} max={t} onChange={(e) => set("date", e.target.value)} className={`${INPUT} mt-1 font-normal`} />
-            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm font-medium">
+                Date
+                <input type="date" value={f.date} max={t} onChange={(e) => set("date", e.target.value)} className={`${INPUT} mt-1 font-normal`} />
+              </label>
+              <label className="block text-sm font-medium">
+                Paid with
+                <select value={f.paidWith} onChange={(e) => set("paidWith", e.target.value)} className={`${INPUT} mt-1 font-normal`}>
+                  <option value="">Not recorded</option>
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
             {error && (
               <p role="alert" className="text-sm text-accent">
                 ✕ {error}
@@ -261,6 +280,7 @@ export function Tracker() {
                         >
                           {e.category}
                         </button>
+                        {e.paidWith && <span className="text-[13px] text-mute"> · {e.paidWith}</span>}
                       </div>
                       <span className="font-semibold tabular-nums">{kd(e.fils)}</span>
                       <span className="flex">

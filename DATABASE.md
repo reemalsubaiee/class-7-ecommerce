@@ -29,6 +29,7 @@ Anyone else gets the browser-only copy with the demo login.
 | `date` | date | The day you spent it |
 | `created_at` | bigint | When the row was added, in milliseconds since 1970 (JavaScript time) |
 | `sample` | boolean | `true` for the example rows `schema.sql` adds, `false` for real ones |
+| `payment_method` | text, optional | How it was paid: `Cash`, `K-Net`, `Credit card` or `Apple Pay`. The database refuses anything else. Empty means not recorded. |
 | `receipt_path` | text, optional | Where the receipt photo or PDF for this expense is kept (see below). Empty for now. |
 
 Index: `expenses_date_idx` on `date` (newest first), used by the list and the monthly totals.
@@ -153,18 +154,18 @@ The advisor doesn't warn about it, but remember that `expenses` and `settings` a
 
 On 13 Dec 2026 the `expenses` table was emptied and rebuilt with 10 realistic rows from the past week (none are samples):
 
-| Date | Description | Amount | Category |
-|---|---|---|---|
-| Sun 6 Dec | Groceries at the co-op | 14.200 KD | Shopping |
-| Mon 7 Dec | Phone bill | 8.000 KD | Bills |
-| Tue 8 Dec | Karak and sandwich at work | 1.250 KD | Food |
-| Wed 9 Dec | Petrol fill-up | 5.000 KD | Transport |
-| Wed 9 Dec | Pharmacy: vitamins | 6.750 KD | Health |
-| Thu 10 Dec | Cinema tickets | 7.000 KD | Fun |
-| Fri 11 Dec | Electricity and water bill | 3.600 KD | Bills |
-| Sat 12 Dec | Talabat dinner | 4.750 KD | Food |
-| Sun 13 Dec | Lunch at a café | 3.500 KD | Food |
-| Sun 13 Dec | Uber | 2.000 KD | Transport |
+| Date | Description | Amount | Category | Paid with |
+|---|---|---|---|---|
+| Sun 6 Dec | Groceries at the co-op | 14.200 KD | Shopping | K-Net |
+| Mon 7 Dec | Phone bill | 8.000 KD | Bills | Credit card |
+| Tue 8 Dec | Karak and sandwich at work | 1.250 KD | Food | Cash |
+| Wed 9 Dec | Petrol fill-up | 5.000 KD | Transport | K-Net |
+| Wed 9 Dec | Pharmacy: vitamins | 6.750 KD | Health | Apple Pay |
+| Thu 10 Dec | Cinema tickets | 7.000 KD | Fun | Apple Pay |
+| Fri 11 Dec | Electricity and water bill | 3.600 KD | Bills | K-Net |
+| Sat 12 Dec | Talabat dinner | 4.750 KD | Food | Credit card |
+| Sun 13 Dec | Lunch at a café | 3.500 KD | Food | Apple Pay |
+| Sun 13 Dec | Uber | 2.000 KD | Transport | Credit card |
 
 Total: 56.050 KD. Monthly budget: 300.000 KD. One admin account.
 
@@ -222,3 +223,25 @@ On 13 Dec 2026:
 | Other | 0 | 0.000 KD |
 
 Answer: nothing went on **Other** this month; **Shopping** was the biggest category.
+
+**How do I pay most often, and how much goes through each method?** *(uses `payment_method`)*
+
+```sql
+select coalesce(payment_method, 'Not recorded') as paid_with,
+       count(*) as expenses,
+       sum(fils) / 1000.0 as kd
+from public.expenses
+group by 1
+order by sum(fils) desc;
+```
+
+On 13 Dec 2026:
+
+| Paid with | Expenses | Total |
+|---|---|---|
+| K-Net | 3 | 22.800 KD |
+| Apple Pay | 3 | 17.250 KD |
+| Credit card | 3 | 14.750 KD |
+| Cash | 1 | 1.250 KD |
+
+Answer: K-Net carries the most money (the big bills and groceries); cash is almost never used.

@@ -13,7 +13,14 @@ export type Expense = {
   date: string;
   createdAt: number;
   sample?: boolean;
+  /** How it was paid, one of PAYMENT_METHODS. Null/undefined when not recorded. */
+  paidWith?: PaymentMethod | null;
 };
+
+/** Ways to pay. The database accepts exactly these (expenses.payment_method). */
+export const PAYMENT_METHODS = ["Cash", "K-Net", "Credit card", "Apple Pay"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export const isPaymentMethod = (v: unknown): v is PaymentMethod => PAYMENT_METHODS.includes(v as PaymentMethod);
 
 export type Sync = {
   /** "supabase" when .env.local has project keys, otherwise "local" (localStorage). */
@@ -37,9 +44,9 @@ export function sampleExpenses(): Expense[] {
   const d = today();
   const t = Date.now();
   return [
-    { id: "s1", description: "Lunch at a café", fils: 3500, category: "Food", date: d, createdAt: t - 3, sample: true },
-    { id: "s2", description: "Uber", fils: 2000, category: "Transport", date: d, createdAt: t - 2, sample: true },
-    { id: "s3", description: "Phone bill", fils: 8000, category: "Bills", date: d, createdAt: t - 1, sample: true },
+    { id: "s1", description: "Lunch at a café", fils: 3500, category: "Food", date: d, createdAt: t - 3, sample: true, paidWith: "Apple Pay" },
+    { id: "s2", description: "Uber", fils: 2000, category: "Transport", date: d, createdAt: t - 2, sample: true, paidWith: "Credit card" },
+    { id: "s3", description: "Phone bill", fils: 8000, category: "Bills", date: d, createdAt: t - 1, sample: true, paidWith: "Credit card" },
   ];
 }
 
@@ -149,6 +156,7 @@ type ExpenseRow = {
   date: string;
   created_at: number;
   sample: boolean;
+  payment_method: string | null;
 };
 
 const toRow = (e: Expense): ExpenseRow => ({
@@ -159,6 +167,7 @@ const toRow = (e: Expense): ExpenseRow => ({
   date: e.date,
   created_at: e.createdAt,
   sample: e.sample ?? false,
+  payment_method: e.paidWith ?? null,
 });
 
 const fromRow = (r: ExpenseRow): Expense => ({
@@ -169,6 +178,7 @@ const fromRow = (r: ExpenseRow): Expense => ({
   date: r.date,
   createdAt: Number(r.created_at),
   sample: r.sample,
+  paidWith: isPaymentMethod(r.payment_method) ? r.payment_method : null,
 });
 
 let refreshing: Promise<void> | null = null;

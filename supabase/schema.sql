@@ -30,6 +30,10 @@ create table if not exists public.expenses (
 
 create index if not exists expenses_date_idx on public.expenses (date desc);
 
+-- How each expense was paid. Optional, so older rows and quick entries still work.
+alter table public.expenses add column if not exists payment_method text
+  check (payment_method is null or payment_method in ('Cash', 'K-Net', 'Credit card', 'Apple Pay'));
+
 -- Optional receipt for each expense: a path to a photo/PDF in Supabase Storage. Empty for now.
 alter table public.expenses add column if not exists receipt_path text
   check (receipt_path is null or char_length(receipt_path) between 1 and 500);
