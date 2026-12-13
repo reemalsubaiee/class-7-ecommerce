@@ -25,8 +25,18 @@ Run `schema.sql` first, then `admin.sql` (Supabase Dashboard → SQL Editor).
 | `date` | date | The day you spent it |
 | `created_at` | bigint | When the row was added, in milliseconds since 1970 (JavaScript time) |
 | `sample` | boolean | `true` for the example rows `schema.sql` adds, `false` for real ones |
+| `receipt_path` | text, optional | Where the receipt photo or PDF for this expense is kept (see below). Empty for now. |
 
 Index: `expenses_date_idx` on `date` (newest first), used by the list and the monthly totals.
+
+#### Planned file: a receipt
+
+The file a budget tracker wants to keep with each expense is the **receipt**: a photo of the paper slip or a PDF from an app like Talabat.
+It lets you check an amount later or prove a purchase for a return.
+
+`receipt_path` is ready for it: an empty, optional text column, so existing rows and the app keep working without one.
+The plan is to store the file itself in Supabase Storage (a private `receipts` bucket) and keep only its path here, for example `receipts/<expense id>.jpg`.
+Nothing uploads files yet.
 
 ### `categories` — the list you can filter by
 

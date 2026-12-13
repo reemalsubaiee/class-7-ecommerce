@@ -30,6 +30,10 @@ create table if not exists public.expenses (
 
 create index if not exists expenses_date_idx on public.expenses (date desc);
 
+-- Optional receipt for each expense: a path to a photo/PDF in Supabase Storage. Empty for now.
+alter table public.expenses add column if not exists receipt_path text
+  check (receipt_path is null or char_length(receipt_path) between 1 and 500);
+
 -- Settings (a single row) ---------------------------------------------------
 create table if not exists public.settings (
   id integer primary key default 1 check (id = 1),
