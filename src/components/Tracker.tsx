@@ -1,0 +1,300 @@
+"use client";
+
+import { useRef, useState, type FormEvent } from "react";
+import {
+  addExpense,
+  biggest,
+  dayLabel,
+  deleteExpense,
+  kd,
+  monthKey,
+  parseKd,
+  restoreExpense,
+  sum,
+  today,
+  updateExpense,
+  useStore,
+  type Expense,
+} from "@/lib/store";
+import { BTN_GHOST, BTN_PRI, BudgetMeter, Card, INPUT, Skeleton } from "./ui";
+
+type Form = { description: string; amount: string; category: string; date: string };
+
+export function Tracker() {
+  const s = useStore();
+  const [filter, setFilter] = useState<string>("All");
+  const [form, setForm] = useState<Form | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [undo, setUndo] = useState<Expense | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+
+  if (!s) return <Skeleton />;
+
+  const t = today();
+  const thisMonth = monthKey(t);
+  const f: Form = form ?? { description: "", amount: "", category: s.categories[0] ?? "Other", date: t };
+  const one = filter !== "All";
+  const list = one ? s.expenses.filter((e) => e.category === filter) : s.expenses;
+  const todayList = list.filter((e) => e.date === t);
+  const monthList = list.filter((e) => monthKey(e.date) === thisMonth);
+  const top = biggest(monthList);
+  const hasSamples = s.expenses.some((e) => e.sample);
+
+  const groups = new Map<string, Expense[]>();
+  for (const e of [...list].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)) {
+    groups.set(e.date, [...(groups.get(e.date) ?? []), e]);
+  }
+
+  const set = (k: keyof Form, v: string) => {
+    setError("");
+    setForm({ ...f, [k]: v });
+  };
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const fils = parseKd(f.amount);
+    if (!f.description.trim()) return setError("Add a short description, like “Lunch at a café”.");
+    if (fils === null) return setError("Enter an amount above 0, like 3.500.");
+    if (!f.date) return setError("Pick a date.");
+    const data = { description: f.description.trim(), fils, category: f.category, date: f.date };
+    if (editingId) updateExpense(editingId, data);
+    else addExpense(data);
+    setEditingId(null);
+    setForm({ description: "", amount: "", category: f.category, date: f.date });
+    document.getElementById("desc")?.focus();
+  }
+
+  function edit(e: Expense) {
+    setEditingId(e.id);
+    setError("");
+    setForm({ description: e.description, amount: (e.fils / 1000).toFixed(3), category: e.category, date: e.date });
+    const el = document.getElementById("desc");
+    el?.focus();
+    el?.scrollIntoView({ block: "center" });
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setForm(null);
+    setError("");
+  }
+
+  function remove(e: Expense) {
+    const gone = deleteExpense(e.id);
+    if (editingId === e.id) cancelEdit();
+    if (!gone) return;
+    setUndo(gone);
+    window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setUndo(null), 6000);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-[clamp(32px,5vw,48px)] font-semibold leading-[1.05] tracking-tight">
+          {one ? `${filter} spending` : "Where your money went"}
+        </h1>
+        <p className="mt-2 text-mute">
+          {one ? `Showing only ${filter}. ` : ""}Log each expense in KD and see today&apos;s total and your biggest spend.
+        </p>
+      </div>
+
+      {/* Category filter: "only one category" */}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Show one category">
+        {["All", ...s.categories].map((c) => (
+          <button
+            key={c}
+            onClick={() => setFilter(c)}
+            aria-pressed={filter === c}
+            className={`min-h-10 rounded-full border px-4 text-sm ${
+              filter === c ? "border-ink bg-ink text-bg" : "border-line bg-card text-ink hover:bg-soft"
+            }`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+
+      {/* The three answers */}
+      <div className="grid gap-4 md:grid-cols-3">
+        <Card>
+          <p className="text-sm text-mute">How much today{one ? ` · ${filter}` : ""}</p>
+          <p className="mt-1 text-[40px] font-semibold leading-tight tabular-nums">{kd(sum(todayList))}</p>
+          <p className="text-sm text-mute">
+            {todayList.length === 0 ? "Nothing logged today" : `${todayList.length} expense${todayList.length === 1 ? "" : "s"}`}
+          </p>
+        </Card>
+        <Card>
+          <p className="text-sm text-mute">Biggest spend this month{one ? ` · ${filter}` : ""}</p>
+          {top ? (
+            <>
+              <p className="mt-1 text-[40px] font-semibold leading-tight tabular-nums text-accent">{kd(top.fils)}</p>
+              <p className="truncate text-sm">
+                {top.description} <span className="text-mute">· {top.category} · {dayLabel(top.date)}</span>
+              </p>
+            </>
+          ) : (
+            <p className="mt-3 text-sm text-mute">No expenses this month yet.</p>
+          )}
+        </Card>
+        <Card>
+          <p className="text-sm text-mute">This month{one ? ` · ${filter}` : ""}</p>
+          <p className="mt-1 mb-3 text-[40px] font-semibold leading-tight tabular-nums">{kd(sum(monthList))}</p>
+          {one ? (
+            <p className="text-sm text-mute">
+              {sum(monthList) && s.expenses.some((e) => monthKey(e.date) === thisMonth)
+                ? `${Math.round((sum(monthList) / sum(s.expenses.filter((e) => monthKey(e.date) === thisMonth))) * 100)}% of all spending this month`
+                : "No spending in this category this month"}
+            </p>
+          ) : (
+            <BudgetMeter budget={s.monthlyBudget} spent={sum(monthList)} />
+          )}
+        </Card>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+        <Card className="lg:sticky lg:top-20">
+          <form onSubmit={submit} className="space-y-3" noValidate>
+            <h2 className="text-lg font-semibold">{editingId ? "Edit expense" : "Add an expense"}</h2>
+            <label className="block text-sm font-medium">
+              What was it?
+              <input
+                id="desc"
+                value={f.description}
+                onChange={(e) => set("description", e.target.value)}
+                placeholder="Lunch at a café"
+                className={`${INPUT} mt-1 font-normal`}
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm font-medium">
+                Amount (KD)
+                <input
+                  value={f.amount}
+                  onChange={(e) => set("amount", e.target.value)}
+                  inputMode="decimal"
+                  type="number"
+                  min="0"
+                  step="0.001"
+                  placeholder="3.500"
+                  className={`${INPUT} mt-1 font-normal tabular-nums`}
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                Category
+                <select value={f.category} onChange={(e) => set("category", e.target.value)} className={`${INPUT} mt-1 font-normal`}>
+                  {s.categories.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="block text-sm font-medium">
+              Date
+              <input type="date" value={f.date} max={t} onChange={(e) => set("date", e.target.value)} className={`${INPUT} mt-1 font-normal`} />
+            </label>
+            {error && (
+              <p role="alert" className="text-sm text-accent">
+                ✕ {error}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <button className={`${BTN_PRI} flex-1`}>{editingId ? "Save changes" : "Add expense"}</button>
+              {editingId && (
+                <button type="button" onClick={cancelEdit} className={BTN_GHOST}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+        </Card>
+
+        <Card className="p-0">
+          <div className="flex items-baseline justify-between border-b border-line px-5 py-4">
+            <h2 className="text-lg font-semibold">{one ? `${filter} expenses` : "All expenses"}</h2>
+            <span className="text-sm text-mute">
+              {list.length} · {kd(sum(list))}
+            </span>
+          </div>
+          {hasSamples && (
+            <p className="border-b border-line bg-soft px-5 py-2 text-[13px] text-mute">
+              The three entries from your example are loaded as samples. Edit or delete them anytime.
+            </p>
+          )}
+          {list.length === 0 ? (
+            <p className="px-5 py-16 text-center text-mute">
+              {one ? `No ${filter} expenses yet.` : "No expenses yet. Add your first one."}
+            </p>
+          ) : (
+            [...groups.entries()].map(([date, items]) => (
+              <div key={date}>
+                <div className="flex justify-between bg-soft/60 px-5 py-2 text-sm">
+                  <span className="font-semibold">{dayLabel(date)}</span>
+                  <span className="tabular-nums text-mute">{kd(sum(items))}</span>
+                </div>
+                <ul>
+                  {items.map((e) => (
+                    <li
+                      key={e.id}
+                      className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-3 first:border-t-0 ${
+                        editingId === e.id ? "bg-primary/10" : ""
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 basis-40">
+                        <p className="truncate">
+                          {e.description}
+                          {top?.id === e.id && (
+                            <span className="ml-2 rounded-full border border-accent px-2 text-xs text-accent">biggest</span>
+                          )}
+                        </p>
+                        <button
+                          onClick={() => setFilter(e.category)}
+                          className="text-[13px] text-primary hover:underline"
+                          title={`Show only ${e.category}`}
+                        >
+                          {e.category}
+                        </button>
+                      </div>
+                      <span className="font-semibold tabular-nums">{kd(e.fils)}</span>
+                      <span className="flex">
+                        <button onClick={() => edit(e)} className="min-h-11 px-2 text-sm text-primary hover:underline">
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => remove(e)}
+                          className="min-h-11 px-2 text-sm text-mute hover:text-accent"
+                          aria-label={`Delete ${e.description}`}
+                        >
+                          Delete
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
+          )}
+        </Card>
+      </div>
+
+      {undo && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-ink py-1 pl-4 pr-1 text-sm text-bg shadow-lg"
+        >
+          Deleted “{undo.description}”
+          <button
+            onClick={() => {
+              restoreExpense(undo);
+              setUndo(null);
+            }}
+            className="min-h-10 rounded-lg px-3 font-semibold underline"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -2,62 +2,44 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { money } from "@/lib/products";
-import { cartCount, remaining, useStore } from "@/lib/store";
+import { kd, sum, today, useStore } from "@/lib/store";
 
 const NAV = [
-  { href: "/", label: "Shop" },
-  { href: "/cart", label: "Cart" },
-  { href: "/orders", label: "Orders" },
-  { href: "/budget", label: "Budget" },
+  { href: "/", label: "Tracker" },
+  { href: "/insights", label: "Insights" },
   { href: "/admin", label: "Admin" },
 ];
 
 export function Header() {
   const pathname = usePathname();
   const s = useStore();
-  const left = s ? remaining(s) : null;
-  const count = s ? cartCount(s) : 0;
+  // Dates are read only on the client (s is null while prerendering).
+  const todayTotal = s ? sum(s.expenses.filter((e) => e.date === today())) : null;
 
   return (
-    <header className="sticky top-0 z-10 border-b border-black/5 bg-white/90 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-        <Link href="/" className="text-lg font-semibold tracking-tight">
-          Budget<span className="text-series">Cart</span>
+    <header className="sticky top-0 z-10 border-b border-line bg-bg/90 backdrop-blur">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2">
+        <Link href="/" className="text-xl font-semibold tracking-tight text-ink">
+          Budget Tracker
         </Link>
-        <nav className="flex gap-1 text-sm">
+        <nav className="flex gap-1 text-[15px]">
           {NAV.map((item) => {
             const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`rounded-md px-3 py-1.5 ${
-                  active ? "bg-neutral-900 text-white" : "text-neutral-600 hover:bg-neutral-100"
-                }`}
+                aria-current={active ? "page" : undefined}
+                className={`rounded-md px-3 py-2.5 ${active ? "bg-ink text-bg" : "text-mute hover:bg-soft"}`}
               >
                 {item.label}
-                {item.href === "/cart" && count > 0 && (
-                  <span className="ml-1.5 rounded-full bg-series px-1.5 text-xs text-white">{count}</span>
-                )}
               </Link>
             );
           })}
         </nav>
-        <Link
-          href="/budget"
-          className="ml-auto rounded-md border border-black/10 px-3 py-1.5 text-sm"
-          title="Budget left this month"
-        >
-          <span className="text-neutral-500">Left this month: </span>
-          <span
-            className={`font-semibold tabular-nums ${
-              left === null ? "" : left < 0 ? "text-critical" : "text-neutral-900"
-            }`}
-          >
-            {left === null ? "—" : money(left)}
-          </span>
-        </Link>
+        <p className="ml-auto text-sm text-mute">
+          Today: <span className="font-semibold tabular-nums text-ink">{todayTotal === null ? "—" : kd(todayTotal)}</span>
+        </p>
       </div>
     </header>
   );

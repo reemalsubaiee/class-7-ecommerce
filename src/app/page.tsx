@@ -1,5 +1,5 @@
-import { Shop } from "@/components/Shop";
+import { Tracker } from "@/components/Tracker";
 
 export default function Home() {
-  return <Shop />;
+  return <Tracker />;
 }
