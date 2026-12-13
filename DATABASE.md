@@ -1,0 +1,135 @@
+# Database
+
+The Budget Tracker keeps its data in **Supabase** (Postgres), in the project `budget-tracker` (region Frankfurt, free plan).
+The app reads the project URL and publishable key from `.env.local` (never committed; see `.env.example`).
+
+The SQL that builds everything lives in this repo:
+
+| File | What it sets up |
+|---|---|
+| [`supabase/schema.sql`](supabase/schema.sql) | `categories`, `expenses`, `settings`, the starting data, live updates |
+| [`supabase/admin.sql`](supabase/admin.sql) | `admins`, sign-in helpers, the password standard, admin-only categories |
+
+Run `schema.sql` first, then `admin.sql` (Supabase Dashboard → SQL Editor).
+
+## Tables
+
+### `expenses` — one row per thing you spent money on
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | text, primary key | Unique id for the row |
+| `description` | text | What it was, 1–200 characters |
+| `fils` | integer | The amount in fils (1 KD = 1000 fils), always more than 0. Stored as a whole number so totals are exact. `3.500 KD` is stored as `3500`. |
+| `category` | text | Links to `categories.name`. Renaming a category updates its expenses automatically. |
+| `date` | date | The day you spent it |
+| `created_at` | bigint | When the row was added, in milliseconds since 1970 (JavaScript time) |
+| `sample` | boolean | `true` for the three example rows, `false` for real ones |
+
+Index: `expenses_date_idx` on `date` (newest first), used by the list and the monthly totals.
+
+### `categories` — the list you can filter by
+
+| Column | Type | Notes |
+|---|---|---|
+| `name` | text, primary key | 1–40 characters |
+| `position` | integer | Order shown in the app |
+
+Starting categories: Food, Transport, Bills, Shopping, Health, Fun, Other.
+Deleting a category moves its expenses to **Other** first.
+
+### `settings` — a single row
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer, primary key | Always `1` |
+| `monthly_budget` | integer | Monthly budget in fils. `0` means no budget. Default `300000` (300.000 KD). |
+
+### `admins` — who can manage categories
+
+| Column | Type | Notes |
+|---|---|---|
+| `user_id` | uuid, primary key | Links to the Supabase Auth user; deleted with it |
+| `username` | text, unique | 3–32 letters, numbers, `.`, `-` or `_` |
+| `created_at` | timestamptz | When the admin was created |
+
+An admin signs in with their username; behind the scenes it maps to the email `<username>@budget-tracker.local`.
+Passwords are stored only as bcrypt hashes by Supabase Auth.
+
+## Functions
+
+| Function | Who can call it | What it does |
+|---|---|---|
+| `is_admin()` | anyone | `true` when the signed-in user is an admin |
+| `admin_exists()` | anyone | `true` once the first admin has been created (the app then hides the setup form) |
+| `create_first_admin(username, password)` | anyone, **once** | Creates the first admin account. Refused after any admin exists. |
+| `password_problem(password)` | database only | Returns the first broken password rule, or nothing when the password is fine |
+
+### Password standard
+
+Every account the app creates must have a password with:
+
+- at least 8 characters (at most 72)
+- an uppercase letter (A–Z)
+- a lowercase letter (a–z)
+- a number (0–9)
+- a special character, like `! @ # $ %`
+- no spaces
+
+The setup form shows these as a live checklist, and the database checks them again so they can't be skipped.
+
+## Who can do what (Row Level Security)
+
+| Table | Read | Add / change / delete |
+|---|---|---|
+| `expenses` | everyone | everyone |
+| `settings` | everyone | everyone |
+| `categories` | everyone | **admins only** |
+| `admins` | an admin can see their own row | nobody directly (only `create_first_admin`) |
+
+Expenses and the budget are open on purpose for this class demo: anyone with the app can add or edit them.
+Don't store private money data this way.
+
+Supabase's own email sign-up is still switched on. Accounts made that way are not admins and can't change categories.
+To turn it off: Dashboard → Authentication → Sign In / Providers → "Allow new users to sign up".
+
+## Live updates
+
+`expenses`, `categories` and `settings` are in the `supabase_realtime` publication, so every open tab refreshes within a second when the data changes.
+
+## Current data (13 Dec 2026)
+
+| Date | Description | Amount | Category | Sample |
+|---|---|---|---|---|
+| 10 Dec | Groceries at the co-op | 12.350 KD | Shopping | no |
+| 11 Dec | Petrol fill-up | 5.000 KD | Transport | no |
+| 12 Dec | Talabat dinner | 4.750 KD | Food | no |
+| 13 Dec | Lunch at a café | 3.500 KD | Food | yes |
+| 13 Dec | Uber | 2.000 KD | Transport | yes |
+| 13 Dec | Phone bill | 8.000 KD | Bills | yes |
+
+Monthly budget: 300.000 KD. One admin account.
+
+## Questions the data answers
+
+**How much did I spend today?**
+
+```sql
+select sum(fils) / 1000.0 as kd_today
+from public.expenses
+where date = current_date;
+```
+
+On 13 Dec 2026: **13.500 KD**.
+
+**What was my biggest spend this month?**
+
+```sql
+select description, fils / 1000.0 as kd, category
+from public.expenses
+where date_trunc('month', date) = date_trunc('month', current_date)
+order by fils desc
+limit 1;
+```
+
+On 13 Dec 2026: **Groceries at the co-op, 12.350 KD (Shopping)**.
