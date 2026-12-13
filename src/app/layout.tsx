@@ -25,7 +25,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Header />
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">{children}</main>
         <footer className="border-t border-line py-6 text-center text-[13px] text-mute">
-          Budget Tracker · amounts in Kuwaiti dinar (KD) · saved in this browser only
+          Budget Tracker · amounts in Kuwaiti dinar (KD)
         </footer>
       </body>
     </html>

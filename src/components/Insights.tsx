@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { biggest, kd, monthKey, parseKd, setMonthlyBudget, sum, today, useStore } from "@/lib/store";
-import { BTN_PRI, BudgetMeter, Card, INPUT, Skeleton } from "./ui";
+import { BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
 const monthFmt = new Intl.DateTimeFormat("en-US", { month: "short" });
 
@@ -83,7 +83,12 @@ export function Insights() {
             {msg || "Set 0 for no budget. Starts fresh each month."}
           </p>
         </form>
-        <BudgetMeter budget={s.monthlyBudget} spent={total} />
+        <div className="space-y-4">
+          <div>
+            <BudgetStatus budget={s.monthlyBudget} spent={total} big="text-[32px]" />
+          </div>
+          {s.monthlyBudget > 0 && <BudgetMeter budget={s.monthlyBudget} spent={total} />}
+        </div>
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">

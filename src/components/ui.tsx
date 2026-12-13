@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { kd } from "@/lib/store";
 
@@ -15,6 +16,36 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 
 export function Skeleton() {
   return <div className="h-64 animate-pulse rounded-2xl bg-soft" />;
+}
+
+/** How far over (or how much under) the monthly budget, as one headline number. */
+export function BudgetStatus({ budget, spent, big = "text-[40px]" }: { budget: number; spent: number; big?: string }) {
+  if (budget <= 0) {
+    return (
+      <>
+        <p className="text-sm text-mute">Budget</p>
+        <p className="mt-2 text-lg font-semibold">No budget set</p>
+        <Link href="/insights" className="text-sm text-primary hover:underline">
+          Set a monthly budget →
+        </Link>
+      </>
+    );
+  }
+  const over = spent > budget;
+  const pct = Math.round((spent / budget) * 100);
+  return (
+    <>
+      <p className={`text-sm ${over ? "font-semibold text-accent" : "text-mute"}`}>
+        {over ? "✕ Over budget by" : "Left in budget"}
+      </p>
+      <p className={`mt-1 ${big} font-semibold leading-tight tabular-nums ${over ? "text-accent" : "text-good"}`}>
+        {kd(Math.abs(budget - spent))}
+      </p>
+      <p className="text-sm text-mute">
+        {kd(spent)} of {kd(budget)} spent · {pct}% used
+      </p>
+    </>
+  );
 }
 
 /** Budget used this month, with status shown by icon + label, not colour alone. */

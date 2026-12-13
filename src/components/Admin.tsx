@@ -207,7 +207,7 @@ function Dashboard({ s }: { s: State }) {
 
         <Card className="space-y-3">
           <h2 className="text-lg font-semibold">Data</h2>
-          <p className="text-sm text-mute">Everything is stored in this browser&apos;s localStorage.</p>
+          <p className="text-sm text-mute">Expenses, categories and the budget are saved in Supabase when it&apos;s connected, otherwise in this browser.</p>
           <button onClick={loadSamples} className={`${BTN_GHOST} w-full`}>
             Add the 3 example expenses
           </button>
@@ -225,8 +225,11 @@ function Dashboard({ s }: { s: State }) {
             </h2>
             <p className="text-sm text-mute">
               {pending.kind === "clear"
-                ? "Every expense and custom category will be removed from this browser. This can't be undone."
-                : `Its ${s.expenses.filter((e) => e.category === pending.name).length} expenses move to “${FALLBACK_CATEGORY}”.`}
+                ? "Every expense and custom category will be deleted for everyone using this tracker. This can't be undone."
+                : (() => {
+                    const n = s.expenses.filter((e) => e.category === pending.name).length;
+                    return `Its ${n} expense${n === 1 ? "" : "s"} ${n === 1 ? "moves" : "move"} to “${FALLBACK_CATEGORY}”.`;
+                  })()}
             </p>
             <div className="flex justify-end gap-2">
               <button autoFocus onClick={() => setPending(null)} className={BTN_GHOST}>

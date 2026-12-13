@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { kd, sum, today, useStore } from "@/lib/store";
+import { kd, monthKey, refresh, sum, today, useStore, useSync } from "@/lib/store";
 
 const NAV = [
   { href: "/", label: "Tracker" },
@@ -15,6 +15,10 @@ export function Header() {
   const s = useStore();
   // Dates are read only on the client (s is null while prerendering).
   const todayTotal = s ? sum(s.expenses.filter((e) => e.date === today())) : null;
+  const overBy =
+    s && s.monthlyBudget > 0
+      ? sum(s.expenses.filter((e) => monthKey(e.date) === monthKey(today()))) - s.monthlyBudget
+      : 0;
 
   return (
     <header className="sticky top-0 z-10 border-b border-line bg-bg/90 backdrop-blur">
@@ -37,10 +41,40 @@ export function Header() {
             );
           })}
         </nav>
-        <p className="ml-auto text-sm text-mute">
-          Today: <span className="font-semibold tabular-nums text-ink">{todayTotal === null ? "—" : kd(todayTotal)}</span>
+        <p className="ml-auto flex flex-wrap gap-x-4 text-sm text-mute">
+          {overBy > 0 && (
+            <Link href="/insights" className="font-semibold text-accent">
+              ✕ Over budget by <span className="tabular-nums">{kd(overBy)}</span>
+            </Link>
+          )}
+          <span>
+            Today: <span className="font-semibold tabular-nums text-ink">{todayTotal === null ? "—" : kd(todayTotal)}</span>
+          </span>
+          <SyncBadge />
         </p>
       </div>
     </header>
+  );
+}
+
+function SyncBadge() {
+  const sync = useSync();
+  if (!sync) return null;
+  if (sync.mode === "local") return <span title="Not connected to Supabase">Saved in this browser</span>;
+  const label = {
+    loading: "Connecting to Supabase…",
+    saving: "Saving…",
+    ready: "✓ Saved to Supabase",
+    error: "✕ Supabase error",
+  }[sync.status];
+  return (
+    <span role="status" title={sync.error} className={sync.status === "error" ? "font-semibold text-accent" : undefined}>
+      {label}
+      {sync.status === "error" && (
+        <button onClick={() => void refresh()} className="ml-2 underline">
+          Retry
+        </button>
+      )}
+    </span>
   );
 }

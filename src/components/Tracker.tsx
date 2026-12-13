@@ -16,7 +16,7 @@ import {
   useStore,
   type Expense,
 } from "@/lib/store";
-import { BTN_GHOST, BTN_PRI, BudgetMeter, Card, INPUT, Skeleton } from "./ui";
+import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
 type Form = { description: string; amount: string; category: string; date: string };
 
@@ -39,6 +39,7 @@ export function Tracker() {
   const todayList = list.filter((e) => e.date === t);
   const monthList = list.filter((e) => monthKey(e.date) === thisMonth);
   const top = biggest(monthList);
+  const monthTotal = sum(s.expenses.filter((e) => monthKey(e.date) === thisMonth));
   const hasSamples = s.expenses.some((e) => e.sample);
 
   const groups = new Map<string, Expense[]>();
@@ -116,8 +117,8 @@ export function Tracker() {
         ))}
       </div>
 
-      {/* The three answers */}
-      <div className="grid gap-4 md:grid-cols-3">
+      {/* The answers: today, biggest spend, budget status, month total */}
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card>
           <p className="text-sm text-mute">How much today{one ? ` · ${filter}` : ""}</p>
           <p className="mt-1 text-[40px] font-semibold leading-tight tabular-nums">{kd(sum(todayList))}</p>
@@ -137,6 +138,11 @@ export function Tracker() {
           ) : (
             <p className="mt-3 text-sm text-mute">No expenses this month yet.</p>
           )}
+        </Card>
+        <Card className={monthTotal > s.monthlyBudget && s.monthlyBudget > 0 ? "border-accent" : ""}>
+          {/* Budget is for all categories, so this card ignores the filter. */}
+          <BudgetStatus budget={s.monthlyBudget} spent={monthTotal} />
+          {one && <p className="mt-1 text-xs text-mute">All categories</p>}
         </Card>
         <Card>
           <p className="text-sm text-mute">This month{one ? ` · ${filter}` : ""}</p>
