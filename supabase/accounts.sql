@@ -1,6 +1,6 @@
 -- Accounts, per-user data and private receipts.
 -- Run this third, after schema.sql and admin.sql. It is the migration "user_accounts_and_receipts"
--- applied on 15 Dec 2026, and it is safe to run again.
+-- applied on 15 Dec 2026, plus "image_and_password_rules" (same day). It is safe to run again.
 -- After it: you must sign in to see anything, and each person only sees their own expenses,
 -- budget and receipt photos. Categories stay shared (only the admin can change them).
 
@@ -98,10 +98,15 @@ drop policy if exists receipts_own_update on storage.objects;
 drop policy if exists receipts_own_delete on storage.objects;
 create policy receipts_own_select on storage.objects for select to authenticated
   using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
-create policy receipts_own_insert on storage.objects for insert to authenticated
-  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
-create policy receipts_own_update on storage.objects for update to authenticated
-  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text)
-  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+-- No insert or update policy on purpose: users can't write to the bucket directly.
+-- Uploads go through the upload-receipt Edge Function, which checks the real file bytes
+-- (JPG or PNG, at most 5 MB) and then saves the file with the server key.
 create policy receipts_own_delete on storage.objects for delete to authenticated
   using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- 6. An expense may only point to a receipt in its owner's own folder, named like the function names files.
+alter table public.expenses drop constraint if exists expenses_receipt_path_check;
+alter table public.expenses add constraint expenses_receipt_path_check check (
+  receipt_path is null
+  or receipt_path ~ ('^' || user_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png)$')
+);

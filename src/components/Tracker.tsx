@@ -18,7 +18,7 @@ import {
   useStore,
   type Expense,
 } from "@/lib/store";
-import { RECEIPT_ACCEPT, deleteReceipt, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
+import { RECEIPT_ACCEPT, ReceiptError, deleteReceipt, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
 import { supabaseConfigured } from "@/lib/supabase";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
@@ -26,7 +26,7 @@ type Form = { description: string; amount: string; category: string; date: strin
 /**
  * refused: the file wasn't accepted (nothing uploaded). failed: the photo is saved but the AI couldn't read it.
  */
-type ReceiptStatus = { state: "idle" | "uploading" | "reading" | "done" | "refused" | "failed"; msg?: string };
+type ReceiptStatus = { state: "idle" | "uploading" | "reading" | "done" | "refused" | "failed"; label?: string; msg?: string };
 
 export function Tracker() {
   const s = useStore();
@@ -118,18 +118,20 @@ export function Tracker() {
   async function pickReceipt(file: File) {
     setError("");
     const problem = await receiptProblem(file);
-    if (problem) return setReceipt({ state: "refused", msg: problem });
+    if (problem) return setReceipt({ state: "refused", label: problem.label, msg: problem.message });
     touched.current = new Set();
     setReceipt({ state: "uploading" });
     let path: string;
     try {
       path = await uploadReceipt(file);
     } catch (err) {
-      return setReceipt({ state: "refused", msg: err instanceof Error ? err.message : "Sorry, the upload didn't work. Please try again." });
+      return err instanceof ReceiptError
+        ? setReceipt({ state: "refused", label: err.label, msg: err.message })
+        : setReceipt({ state: "refused", label: "Upload didn't work", msg: "The photo couldn't be uploaded right now. Please try again." });
     }
     setForm((prev) => ({ ...(prev ?? blank), receiptPath: path }));
     setReceipt({ state: "reading" });
-    const { reading, error: why } = await readReceipt(path);
+    const { reading, ok } = await readReceipt(path);
     let stillHere = true;
     setForm((prev) => {
       const cur = prev ?? blank;
@@ -149,9 +151,9 @@ export function Tracker() {
     });
     if (!stillHere) return;
     setReceipt(
-      why
-        ? { state: "failed", msg: why }
-        : { state: "done", msg: "Filled in from your receipt. Check it, then save." },
+      ok && reading.fils
+        ? { state: "done", msg: "Filled in from your receipt. Check it, then save." }
+        : { state: "failed" },
     );
   }
 
@@ -486,7 +488,7 @@ function ReceiptMessage({ status }: { status: ReceiptStatus }) {
   if (status.state === "refused") {
     return (
       <p role="alert" className="mt-3 text-[13px] text-accent">
-        {status.msg}
+        <span className="font-semibold">{status.label}.</span> {status.msg}
       </p>
     );
   }
@@ -494,7 +496,6 @@ function ReceiptMessage({ status }: { status: ReceiptStatus }) {
     <p role="status" className="mt-3 text-[13px] text-mute">
       <span className="font-medium text-ink">Your photo is saved, but I couldn&apos;t read it this time.</span> No problem: pick the
       category and write the description yourself below.
-      <span className="mt-0.5 block text-[12px]">({status.msg})</span>
     </p>
   );
 }

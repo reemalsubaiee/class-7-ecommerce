@@ -24,54 +24,89 @@ async function sniff(file: File): Promise<Kind | null> {
 /** Rounded up, so a file just over the limit never reads as "5.0 MB". */
 const size = (bytes: number) => `${(Math.ceil((bytes / (1024 * 1024)) * 10) / 10).toFixed(1)} MB`;
 
-/** Returns a polite reason to refuse the file, or null when it's a JPG/PNG of 5 MB or less. */
-export async function receiptProblem(file: File): Promise<string | null> {
+/**
+ * Why a receipt was refused, in the user's words. `label` names the rule that was broken.
+ * The website writes every message itself: nothing from the server or Supabase is shown to users.
+ */
+export class ReceiptError extends Error {
+  constructor(
+    public label: "Wrong file type" | "File too large" | "Empty file" | "Not signed in" | "Upload didn't work",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const ONLY = "Only JPG and PNG photos are allowed.";
+
+/** Describes a file by its extension, e.g. "a WebP file", for the wrong-type message. */
+function describe(name: string) {
+  const ext = name.match(/\.([A-Za-z0-9]{1,5})$/)?.[1];
+  if (!ext) return "not a JPG or PNG";
+  const nice = ext.toLowerCase() === "webp" ? "WebP" : ext.toUpperCase();
+  return `a${/^[AEFHILMNORSX]/.test(nice) ? "n" : ""} ${nice} file`;
+}
+
+const wrongType = (name: string) => new ReceiptError("Wrong file type", `“${name}” is ${describe(name)}. ${ONLY}`);
+const fakeType = (name: string) =>
+  new ReceiptError("Wrong file type", `“${name}” is named like a picture but isn't really a JPG or PNG. ${ONLY}`);
+const tooLarge = (name: string, bytes?: number) =>
+  new ReceiptError("File too large", `“${name}”${bytes ? ` is ${size(bytes)}` : " is over the limit"}. The limit is 5 MB, so please choose a smaller photo.`);
+const empty = (name: string) => new ReceiptError("Empty file", `“${name}” has nothing in it. Please choose another photo.`);
+const failed = () => new ReceiptError("Upload didn't work", "The photo couldn't be uploaded right now. Please try again.");
+
+/** Returns why the file breaks the rules (type first, then size), or null when it's a JPG/PNG of 5 MB or less. */
+export async function receiptProblem(file: File): Promise<ReceiptError | null> {
   const name = file.name || "That file";
   const extOk = /\.(jpe?g|png)$/i.test(file.name);
-  if (!extOk || (file.type && !["image/jpeg", "image/png"].includes(file.type))) {
-    return `Sorry, “${name}” isn't a JPG or PNG picture. Please choose a photo of the receipt in JPG or PNG format.`;
-  }
-  if (file.size === 0) return `Sorry, “${name}” is empty. Please choose another photo.`;
-  if (file.size > RECEIPT_MAX_BYTES) {
-    return `Sorry, “${name}” is ${size(file.size)}. Receipts can be up to 5 MB, so please choose a smaller photo.`;
-  }
-  if (!(await sniff(file))) {
-    return `Sorry, “${name}” doesn't look like a real JPG or PNG picture. Please choose another photo.`;
-  }
+  if (!extOk || (file.type && !["image/jpeg", "image/png"].includes(file.type))) return wrongType(name);
+  if (file.size === 0) return empty(name);
+  if (file.size > RECEIPT_MAX_BYTES) return tooLarge(name, file.size);
+  if (!(await sniff(file))) return fakeType(name);
   return null;
 }
 
-/** Uploads the picked file as it is to the user's own folder in the private bucket. Returns its path. */
+/**
+ * Uploads the picked file as it is. It goes through the upload-receipt function, which checks the
+ * same rules again on the server (users can't write to the bucket directly). Returns its path.
+ * Throws a ReceiptError; the server's reply is only used for its status code, never its text.
+ */
 export async function uploadReceipt(file: File): Promise<string> {
   const sb = getSupabase();
-  if (!sb) throw new Error("Receipts need Supabase.");
+  if (!sb) throw failed();
   const problem = await receiptProblem(file);
-  if (problem) throw new Error(problem);
+  if (problem) throw problem;
   const kind = (await sniff(file))!;
-  const { data } = await sb.auth.getUser();
-  if (!data.user) throw new Error("Please sign in first.");
-  const path = `${data.user.id}/${crypto.randomUUID()}.${kind.ext}`;
-  const { error } = await sb.storage.from("receipts").upload(path, file, { contentType: kind.type });
-  if (error) throw new Error(`Sorry, the upload didn't work (${error.message}). Please try again.`);
-  return path;
+  const name = file.name || "That file";
+  let status = 0;
+  try {
+    const { data, error } = await sb.functions.invoke("upload-receipt", { body: file, headers: { "Content-Type": kind.type } });
+    if (!error && typeof data?.path === "string") return data.path;
+    if (error instanceof FunctionsHttpError) status = error.context.status;
+  } catch {
+    // Network trouble: the general message below.
+  }
+  if (status === 413) throw tooLarge(name);
+  if (status === 415) throw fakeType(name);
+  if (status === 400) throw empty(name);
+  if (status === 401) throw new ReceiptError("Not signed in", "Please sign in again, then try once more.");
+  throw failed();
 }
 
-/** Asks the read-receipt function for the amount, shop, category and date. */
-export async function readReceipt(path: string): Promise<{ reading: ReceiptReading; error?: string }> {
+/**
+ * Asks the read-receipt function for the amount, shop, category and date.
+ * `ok: false` means it couldn't read it; the reason stays in the server logs, not on screen.
+ */
+export async function readReceipt(path: string): Promise<{ reading: ReceiptReading; ok: boolean }> {
   const sb = getSupabase();
-  if (!sb) return { reading: {}, error: "Receipts need Supabase." };
+  if (!sb) return { reading: {}, ok: false };
   try {
     const { data, error } = await sb.functions.invoke("read-receipt", { body: { path } });
-    if (!error) return { reading: data as ReceiptReading };
-    // The function explains what went wrong in its JSON body.
-    if (error instanceof FunctionsHttpError) {
-      const body = await error.context.json().catch(() => null);
-      if (body && typeof body.error === "string") return { reading: {}, error: body.error };
-    }
+    if (!error) return { reading: data as ReceiptReading, ok: true };
   } catch {
-    // Network trouble: fall through to the general message.
+    // Network trouble.
   }
-  return { reading: {}, error: "The receipt reader isn't answering right now." };
+  return { reading: {}, ok: false };
 }
 
 /** Removes a receipt photo that was attached but never saved with an expense. */

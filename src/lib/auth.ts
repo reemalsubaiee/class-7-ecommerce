@@ -115,9 +115,13 @@ export const PASSWORD_RULES: { label: string; test: (p: string) => boolean }[] =
   { label: "No spaces", test: (p) => p.length > 0 && !/\s/.test(p) },
 ];
 
+/** Passwords are stored with bcrypt, which only uses the first 72 bytes. Accented letters take 2+ bytes. */
+export const PASSWORD_MAX_BYTES = 72;
+const bytes = (p: string) => new TextEncoder().encode(p).length;
+
 /** Returns the first rule the password breaks, or null when it meets the standard. */
 export function passwordProblem(p: string): string | null {
-  if (p.length > 72) return "Use at most 72 characters.";
+  if (bytes(p) > PASSWORD_MAX_BYTES) return "Too long: use at most 72 characters (fewer if you use accented letters).";
   const broken = PASSWORD_RULES.find((r) => !r.test(p));
   return broken ? `Needs: ${broken.label.charAt(0).toLowerCase()}${broken.label.slice(1)}.` : null;
 }

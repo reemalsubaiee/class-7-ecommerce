@@ -10,6 +10,7 @@ The SQL that builds everything lives in this repo:
 | [`supabase/schema.sql`](supabase/schema.sql) | `categories`, `expenses`, `settings`, the starting data, live updates |
 | [`supabase/admin.sql`](supabase/admin.sql) | `admins`, sign-in helpers, the password standard, admin-only categories |
 | [`supabase/accounts.sql`](supabase/accounts.sql) | accounts for everyone (`sign_up`), `expenses.user_id`, `budgets` (replaces `settings`), own-rows-only security, the private `receipts` bucket |
+| [`supabase/functions/upload-receipt`](supabase/functions/upload-receipt/index.ts) | Edge Function, the only way to upload a receipt: checks the real file is a JPG or PNG of at most 5 MB |
 | [`supabase/functions/read-receipt`](supabase/functions/read-receipt/index.ts) | Edge Function that reads a receipt photo and suggests the amount, shop, category and date |
 
 Run `schema.sql`, then `admin.sql`, then `accounts.sql` (Supabase Dashboard → SQL Editor).
@@ -47,7 +48,7 @@ Receipt photos live in the Storage bucket **`receipts`**:
 
 - **Private.** There are no public links. The website shows each picture through a signed link made for its owner that expires after an hour.
 - **One folder per person**, named after their user id. Storage policies let you read, upload, replace and delete only inside your own folder.
-- **JPG and PNG only, at most 5 MB.** The website checks the file's name, type, size and first bytes (so a renamed file is caught) and politely says no to anything else, without uploading it. The bucket enforces the same rules too.
+- **JPG and PNG only, at most 5 MB.** The website checks the file's name, type, size and first bytes (so a renamed file is caught) and politely says no to anything else, without uploading it. The server checks again (see *Rules for images and passwords*).
 - The picked file is uploaded as it is. Its path is saved in the expense's `receipt_path`, and the picture shows in the form and as a small thumbnail next to the expense; tapping it opens it full size.
 
 **Automatic fill-in.** When you add a receipt photo on the Tracker page, the app uploads it and calls the Edge Function `read-receipt`. A thinking face 🤔 shows while it waits, and you can keep typing:
@@ -126,7 +127,7 @@ where c.name is null;
 
 Every account the app creates must have a password with:
 
-- at least 8 characters (at most 72)
+- at least 8 characters (at most 72; accented letters count as 2 or more, because passwords are stored with bcrypt, which only uses the first 72 bytes)
 - an uppercase letter (A–Z)
 - a lowercase letter (a–z)
 - a number (0–9)
@@ -134,6 +135,29 @@ Every account the app creates must have a password with:
 - no spaces
 
 The create-account form shows these as a live checklist, and the database checks them again so they can't be skipped.
+
+## Rules for images and passwords
+
+Every rule is checked twice: in the website, so you get a friendly message straight away, and on the server, so nobody can skip it by going around the website.
+
+When a receipt is refused, the message starts with the rule that was broken (**Wrong file type**, **File too large**, **Empty file**), then names the file, e.g. *Wrong file type. “bill.pdf” is a PDF file. Only JPG and PNG photos are allowed.*
+The website writes every message itself. From the server it only reads the status code (413 too large, 415 wrong type, 400 empty, 401 not signed in), so no Supabase or OpenRouter detail ever reaches the user. Those details go to the Edge Function logs instead.
+
+| Rule | Website (front end) | Server (back end) |
+|---|---|---|
+| **Receipt is JPG or PNG** | file name, the type the browser reports, and the first bytes ([`receipts.ts`](src/lib/receipts.ts) `receiptProblem`) | `upload-receipt` reads the real bytes: JPG must start `FF D8 FF` and end `FF D9`; PNG needs its signature, an `IHDR` chunk first and `IEND` last. The bucket also allows only `image/jpeg` and `image/png`. |
+| **Receipt is at most 5 MB** and not empty | file size before uploading | `upload-receipt` counts the bytes it actually receives (ignoring what the request claims). The bucket's own limit is also 5 MB. |
+| **Receipt is in your own folder** | the website never picks the path | `upload-receipt` names the file `<your user id>/<random id>.jpg\|png`. Users have no insert or update policy on the bucket, so direct uploads are refused. |
+| **An expense only points to your own receipt** | — | check constraint `expenses_receipt_path_check`: `receipt_path` must be empty or `<the row's user_id>/<uuid>.jpg\|png` |
+| **Password standard** (list above) | live checklist and `passwordProblem` in [`auth.ts`](src/lib/auth.ts) | `password_problem()`, called by `sign_up()` and `create_first_admin()` |
+| **Password at most 72 bytes** | counts bytes with `TextEncoder` | `octet_length` in `password_problem()` |
+| **Username** 3–32 letters, numbers, `.` `-` `_`, not taken | before sending | `sign_up()` / `create_first_admin()` |
+
+Tested on 15 Dec 2026 by calling the server directly with a valid sign-in, bypassing the website. A text file labelled PNG, a WebP, a cut-off PNG, an empty file, a 5 MB + 1 byte file, an upload without signing in, and a direct upload to the bucket were all refused. A real PNG and a real JPG were accepted. The table refused a receipt path in someone else's folder, a WebP path, a `..` path trick and a web link.
+
+**One gap only you can close:** Supabase's own sign-up and change-password endpoints don't call `password_problem()`. Close it in the Supabase Dashboard:
+1. Authentication → Sign In / Providers → turn off **Allow new users to sign up** (the website's `sign_up()` keeps working: it doesn't use that switch).
+2. Authentication → Passwords → minimum length **8**, and require **lowercase, uppercase, digits and symbols**.
 
 ## Who can do what (Row Level Security)
 
@@ -143,7 +167,7 @@ The create-account form shows these as a live checklist, and the database checks
 | `budgets` | **only your own row** | **only your own row** (no delete) |
 | `categories` | everyone | **admins only** |
 | `admins` | an admin can see their own row | nobody directly (only `create_first_admin`) |
-| `receipts` bucket | **only files in your own folder** | **only in your own folder** |
+| `receipts` bucket | **only files in your own folder** | upload: **only through `upload-receipt`** (no direct uploads); delete: only in your own folder |
 
 Signed-out visitors see nothing. Tested on 15 Dec 2026 by acting as each role: signed out saw 0 expenses, the admin saw all 10, and another user saw 0 and couldn't change any of the admin's rows. Listing the bucket with only the public key returned nothing.
 

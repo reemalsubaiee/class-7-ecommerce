@@ -29,7 +29,8 @@ create or replace function public.password_problem(p text) returns text
 language sql immutable set search_path = '' as $$
   select case
     when p is null or length(p) < 8 then 'Password must be at least 8 characters.'
-    when length(p) > 72 then 'Password must be at most 72 characters.'
+    -- bcrypt only uses the first 72 bytes, so count bytes (accented letters take 2 or more)
+    when octet_length(p) > 72 then 'Password is too long: use at most 72 characters (fewer with accented letters).'
     when p !~ '[A-Z]' then 'Password needs an uppercase letter (A-Z).'
     when p !~ '[a-z]' then 'Password needs a lowercase letter (a-z).'
     when p !~ '[0-9]' then 'Password needs a number (0-9).'
