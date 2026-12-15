@@ -9,11 +9,17 @@ The SQL that builds everything lives in this repo:
 |---|---|
 | [`supabase/schema.sql`](supabase/schema.sql) | `categories`, `expenses`, `settings`, the starting data, live updates |
 | [`supabase/admin.sql`](supabase/admin.sql) | `admins`, sign-in helpers, the password standard, admin-only categories |
+| [`supabase/accounts.sql`](supabase/accounts.sql) | accounts for everyone (`sign_up`), `expenses.user_id`, `budgets` (replaces `settings`), own-rows-only security, the private `receipts` bucket |
+| [`supabase/functions/read-receipt`](supabase/functions/read-receipt/index.ts) | Edge Function that reads a receipt photo and suggests the amount, shop, category and date |
 
-Run `schema.sql` first, then `admin.sql` (Supabase Dashboard → SQL Editor).
+Run `schema.sql`, then `admin.sql`, then `accounts.sql` (Supabase Dashboard → SQL Editor).
+
+**You need an account to use the website.** Anyone can create one (username + password that meets the standard below).
+Each person sees only their own expenses, budget and receipts. Categories are shared, and only the admin can change them.
 
 The artifact version ([`artifact/index.html`](artifact/index.html)) can't contact supabase.co itself.
 It reads and saves through the viewer's own **Supabase connector** in Claude (tool `execute_sql`), so it shows the same data for someone who has that connector, which means only the owner.
+The connector has full database access, so every query the artifact sends is limited to the first admin's rows (`user_id` of the oldest `admins` row): it shows the admin's expenses and budget, never other users'.
 Anyone else gets the browser-only copy with the demo login.
 
 ## Tables
@@ -23,6 +29,7 @@ Anyone else gets the browser-only copy with the demo login.
 | Column | Type | Notes |
 |---|---|---|
 | `id` | text, primary key | Unique id for the row |
+| `user_id` | uuid | Whose expense it is. Links to the Supabase Auth user; filled in automatically with the signed-in user, and deleted with them. |
 | `description` | text | What it was, 1–200 characters |
 | `fils` | integer | The amount in fils (1 KD = 1000 fils), always more than 0. Stored as a whole number so totals are exact. `3.500 KD` is stored as `3500`. |
 | `category` | text | Links to `categories.name`. Renaming a category updates its expenses automatically. |
@@ -30,18 +37,27 @@ Anyone else gets the browser-only copy with the demo login.
 | `created_at` | bigint | When the row was added, in milliseconds since 1970 (JavaScript time) |
 | `sample` | boolean | `true` for the example rows `schema.sql` adds, `false` for real ones |
 | `payment_method` | text, optional | How it was paid: `Cash`, `K-Net`, `Credit card` or `Apple Pay`. The database refuses anything else. Empty means not recorded. |
-| `receipt_path` | text, optional | Where the receipt photo or PDF for this expense is kept (see below). Empty for now. |
+| `receipt_path` | text, optional | Path of the receipt photo in the `receipts` bucket, e.g. `<user id>/<random id>.jpg`. Empty when there's no receipt. |
 
-Index: `expenses_date_idx` on `date` (newest first), used by the list and the monthly totals.
+Indexes: `expenses_date_idx` on `date`, and `expenses_user_date_idx` on `(user_id, date)` for loading one person's list.
 
-#### Planned file: a receipt
+#### Receipts (Supabase Storage)
 
-The file a budget tracker wants to keep with each expense is the **receipt**: a photo of the paper slip or a PDF from an app like Talabat.
-It lets you check an amount later or prove a purchase for a return.
+Receipt photos live in the Storage bucket **`receipts`**:
 
-`receipt_path` is ready for it: an empty, optional text column, so existing rows and the app keep working without one.
-The plan is to store the file itself in Supabase Storage (a private `receipts` bucket) and keep only its path here, for example `receipts/<expense id>.jpg`.
-Nothing uploads files yet.
+- **Private.** There are no public links. A photo opens only through a signed link that works for 5 minutes, made for its owner.
+- **One folder per person**, named after their user id. Storage policies let you read, upload, replace and delete only inside your own folder.
+- **Pictures only** (JPEG, PNG, WebP), at most 5 MB. The app shrinks photos to a JPEG of at most 1600 px before uploading.
+
+**Automatic fill-in.** When you add a receipt photo on the Tracker page, the app uploads it and calls the Edge Function `read-receipt`:
+
+1. It checks you're signed in and that the photo is in your own folder.
+2. It downloads the photo as you (so storage rules still apply) and sends it to an AI model through **OpenRouter** (default model `anthropic/claude-haiku-5.5`, set `OPENROUTER_MODEL` to change it).
+3. It returns the total (in fils), the shop name, a category from your list and the date, each checked before it's used (e.g. no future dates, unknown categories become **Other**).
+4. The form fills in; you check it and press **Add expense**. Nothing is saved without you.
+
+The OpenRouter key is a Supabase secret named `OPENROUTER_API_KEY` (Dashboard → Edge Functions → Secrets). It is never in this repo or in the browser.
+Without it, receipts still upload and you fill in the amount yourself.
 
 ### `categories` — the list you can filter by
 
@@ -53,12 +69,14 @@ Nothing uploads files yet.
 Starting categories: Food, Transport, Bills, Shopping, Health, Fun, Other.
 Deleting a category moves its expenses to **Other** first.
 
-### `settings` — a single row
+### `budgets` — one row per person
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | integer, primary key | Always `1` |
+| `user_id` | uuid, primary key | Whose budget it is. Links to the Supabase Auth user; deleted with them. |
 | `monthly_budget` | integer | Monthly budget in fils. `0` means no budget. Default `300000` (300.000 KD). |
+
+`sign_up` creates the row with each new account. This replaced the old single-row `settings` table (dropped 15 Dec 2026).
 
 ### `admins` — who can manage categories
 
@@ -73,10 +91,12 @@ Passwords are stored only as bcrypt hashes by Supabase Auth.
 
 ## How the tables link
 
-Every expense points to a category:
+Every expense points to a category, and every expense and budget belongs to a user:
 
 ```
 expenses.category  ──►  categories.name
+expenses.user_id   ──►  auth.users.id  ◄──  budgets.user_id
+                                         ◄──  admins.user_id
 ```
 
 This is a foreign key (`expenses_category_fkey`), so the database refuses an expense whose category doesn't exist.
@@ -96,6 +116,7 @@ where c.name is null;
 | `is_admin()` | anyone | `true` when the signed-in user is an admin |
 | `admin_exists()` | anyone | `true` once the first admin has been created (the app then hides the setup form) |
 | `create_first_admin(username, password)` | anyone, **once** | Creates the first admin account. Refused after any admin exists. |
+| `sign_up(username, password)` | anyone | Creates a normal account and its budget row. Refuses a bad username, a password that breaks the standard, or a username that's taken. |
 | `password_problem(password)` | database only | Returns the first broken password rule, or nothing when the password is fine |
 
 ### Password standard
@@ -109,26 +130,28 @@ Every account the app creates must have a password with:
 - a special character, like `! @ # $ %`
 - no spaces
 
-The setup form shows these as a live checklist, and the database checks them again so they can't be skipped.
+The create-account form shows these as a live checklist, and the database checks them again so they can't be skipped.
 
 ## Who can do what (Row Level Security)
 
 | Table | Read | Add / change / delete |
 |---|---|---|
-| `expenses` | everyone | everyone |
-| `settings` | everyone | everyone |
+| `expenses` | **only your own rows** (signed in) | **only your own rows** |
+| `budgets` | **only your own row** | **only your own row** (no delete) |
 | `categories` | everyone | **admins only** |
 | `admins` | an admin can see their own row | nobody directly (only `create_first_admin`) |
+| `receipts` bucket | **only files in your own folder** | **only in your own folder** |
 
-Expenses and the budget are open on purpose for this class demo: anyone with the app can add or edit them.
-Don't store private money data this way.
+Signed-out visitors see nothing. Tested on 15 Dec 2026 by acting as each role: signed out saw 0 expenses, the admin saw all 10, and another user saw 0 and couldn't change any of the admin's rows. Listing the bucket with only the public key returned nothing.
 
-Supabase's own email sign-up is still switched on. Accounts made that way are not admins and can't change categories.
+Supabase's own email sign-up is still switched on. It skips our password standard, so it's best turned off (the app uses `sign_up` instead).
 To turn it off: Dashboard → Authentication → Sign In / Providers → "Allow new users to sign up".
 
 ## Security check (Supabase advisor, 13 Dec 2026)
 
 Supabase's security advisor gave 3 warnings and no errors. In plain words:
+
+*Re-checked on 15 Dec 2026 after adding accounts: the same 3 warnings. The first two now also list `sign_up()`, which must be callable before signing in (that's how you create an account); it checks every input itself.*
 
 1. **People who aren't signed in can run three special functions.**
    `is_admin()`, `admin_exists()` and `create_first_admin()` run with extra database powers, and anyone with the app's public key can call them.
@@ -144,11 +167,11 @@ Supabase's security advisor gave 3 warnings and no errors. In plain words:
    Our own password rules still apply to the admin account, but a strong-looking password can still be one that has leaked.
    *Fix:* Dashboard → Authentication → Passwords → turn on leaked-password protection (this may need a paid Supabase plan).
 
-The advisor doesn't warn about it, but remember that `expenses` and `settings` are open to anyone with the app by design (see *Who can do what* above).
+Since 15 Dec 2026, `expenses` and `budgets` are no longer open: you must sign in, and you only reach your own rows (see *Who can do what* above).
 
 ## Live updates
 
-`expenses`, `categories` and `settings` are in the `supabase_realtime` publication, so every open tab refreshes within a second when the data changes.
+`expenses`, `categories` and `budgets` are in the `supabase_realtime` publication, so every open tab refreshes within a second when the data changes.
 
 ## Current data (13 Dec 2026)
 
@@ -167,7 +190,7 @@ On 13 Dec 2026 the `expenses` table was emptied and rebuilt with 10 realistic ro
 | Sun 13 Dec | Lunch at a café | 3.500 KD | Food | Apple Pay |
 | Sun 13 Dec | Uber | 2.000 KD | Transport | Credit card |
 
-Total: 56.050 KD. Monthly budget: 300.000 KD. One admin account.
+Total: 56.050 KD. Monthly budget: 300.000 KD. One admin account (the admin), who owns all 10 rows.
 
 ## Questions the data answers
 

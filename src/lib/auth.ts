@@ -4,15 +4,15 @@ import { useSyncExternalStore } from "react";
 import { getSupabase } from "./supabase";
 
 /**
- * Admin sign-in with Supabase Auth.
- * Admins sign in with a username; behind the scenes it maps to <username>@budget-tracker.local.
+ * Accounts with Supabase Auth. Everyone signs in with a username; behind the scenes it maps to
+ * the email <username>@budget-tracker.local. New accounts are made by the database function
+ * public.sign_up, which enforces the password standard below.
  */
 export type Auth =
   | { status: "loading" }
-  | { status: "unavailable" } // no Supabase keys in .env.local
-  | { status: "needs-setup" } // no admin account exists yet
+  | { status: "unavailable" } // no Supabase keys in .env.local: the app runs in this browser only
   | { status: "signed-out" }
-  | { status: "signed-in"; username: string };
+  | { status: "signed-in"; userId: string; username: string; isAdmin: boolean };
 
 const emailFor = (username: string) => `${username.trim().toLowerCase()}@budget-tracker.local`;
 
@@ -31,16 +31,14 @@ async function recompute() {
   if (!sb) return set({ status: "unavailable" });
   const { data } = await sb.auth.getSession();
   const user = data.session?.user;
-  if (user) {
-    const { data: isAdmin, error } = await sb.rpc("is_admin");
-    if (!error && isAdmin === true) {
-      return set({ status: "signed-in", username: String(user.user_metadata?.username ?? user.email?.split("@")[0] ?? "admin") });
-    }
-    // Signed in but not an admin: don't keep that session around.
-    await sb.auth.signOut();
-  }
-  const { data: exists, error } = await sb.rpc("admin_exists");
-  set({ status: !error && exists === false ? "needs-setup" : "signed-out" });
+  if (!user) return set({ status: "signed-out" });
+  const { data: isAdmin } = await sb.rpc("is_admin");
+  set({
+    status: "signed-in",
+    userId: user.id,
+    username: String(user.user_metadata?.username ?? user.email?.split("@")[0] ?? "you"),
+    isAdmin: isAdmin === true,
+  });
 }
 
 function start() {
@@ -76,28 +74,28 @@ export function useAuth(): Auth {
   );
 }
 
-/** Returns an error message, or null when signed in as an admin. */
+/** Returns an error message, or null when signed in. */
 export async function signIn(username: string, password: string): Promise<string | null> {
   const sb = getSupabase();
-  if (!sb) return "Admin sign-in needs Supabase.";
+  if (!sb) return "Accounts need Supabase.";
   if (!username.trim() || !password) return "Enter your username and password.";
   const { error } = await sb.auth.signInWithPassword({ email: emailFor(username), password });
-  if (error) {
-    return /invalid/i.test(error.message) ? "Wrong username or password." : error.message;
-  }
+  if (error) return /invalid/i.test(error.message) ? "Wrong username or password." : error.message;
   await recompute();
-  return auth.status === "signed-in" ? null : "This account isn't an admin.";
+  return null;
 }
 
-/** Creates the first admin account (refused by the database once one exists), then signs in. */
-export async function createFirstAdmin(username: string, password: string): Promise<string | null> {
+/** Creates an account (the database checks the username and password rules), then signs in. */
+export async function signUp(username: string, password: string): Promise<string | null> {
   const sb = getSupabase();
-  if (!sb) return "Admin accounts need Supabase.";
+  if (!sb) return "Accounts need Supabase.";
+  const name = username.trim();
+  if (!/^[A-Za-z0-9_.-]{3,32}$/.test(name)) return "Username: 3 to 32 letters, numbers, dots, dashes or underscores.";
   const problem = passwordProblem(password);
   if (problem) return problem;
-  const { error } = await sb.rpc("create_first_admin", { p_username: username.trim(), p_password: password });
+  const { error } = await sb.rpc("sign_up", { p_username: name, p_password: password });
   if (error) return error.message;
-  return signIn(username, password);
+  return signIn(name, password);
 }
 
 export async function signOut() {

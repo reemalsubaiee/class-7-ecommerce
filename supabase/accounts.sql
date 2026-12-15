@@ -1,0 +1,107 @@
+-- Accounts, per-user data and private receipts.
+-- Run this third, after schema.sql and admin.sql. It is the migration "user_accounts_and_receipts"
+-- applied on 15 Dec 2026, and it is safe to run again.
+-- After it: you must sign in to see anything, and each person only sees their own expenses,
+-- budget and receipt photos. Categories stay shared (only the admin can change them).
+
+-- 1. Every expense belongs to one user. Existing rows go to the admin (the admin).
+alter table public.expenses add column if not exists user_id uuid references auth.users (id) on delete cascade default auth.uid();
+update public.expenses set user_id = (select user_id from public.admins order by created_at limit 1) where user_id is null;
+alter table public.expenses alter column user_id set not null;
+create index if not exists expenses_user_date_idx on public.expenses (user_id, date desc);
+
+-- 2. Each user has their own monthly budget (replaces the single shared settings row).
+create table if not exists public.budgets (
+  user_id uuid primary key references auth.users (id) on delete cascade default auth.uid(),
+  monthly_budget integer not null default 300000 check (monthly_budget >= 0)
+);
+alter table public.budgets enable row level security;
+do $$ begin
+  if to_regclass('public.settings') is not null then
+    insert into public.budgets (user_id, monthly_budget)
+    select a.user_id, coalesce((select monthly_budget from public.settings where id = 1), 300000)
+    from public.admins a on conflict (user_id) do nothing;
+  else
+    insert into public.budgets (user_id) select user_id from public.admins on conflict (user_id) do nothing;
+  end if;
+end $$;
+drop table if exists public.settings;
+
+-- 3. Row Level Security: you only see and change your own rows. Signed-out visitors see nothing.
+drop policy if exists demo_open_access on public.expenses;
+drop policy if exists expenses_own_select on public.expenses;
+drop policy if exists expenses_own_insert on public.expenses;
+drop policy if exists expenses_own_update on public.expenses;
+drop policy if exists expenses_own_delete on public.expenses;
+create policy expenses_own_select on public.expenses for select to authenticated using (user_id = (select auth.uid()));
+create policy expenses_own_insert on public.expenses for insert to authenticated with check (user_id = (select auth.uid()));
+create policy expenses_own_update on public.expenses for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy expenses_own_delete on public.expenses for delete to authenticated using (user_id = (select auth.uid()));
+
+drop policy if exists budgets_own_select on public.budgets;
+drop policy if exists budgets_own_insert on public.budgets;
+drop policy if exists budgets_own_update on public.budgets;
+create policy budgets_own_select on public.budgets for select to authenticated using (user_id = (select auth.uid()));
+create policy budgets_own_insert on public.budgets for insert to authenticated with check (user_id = (select auth.uid()));
+create policy budgets_own_update on public.budgets for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
+do $$ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'budgets') then
+    alter publication supabase_realtime add table public.budgets;
+  end if;
+end $$;
+
+-- 4. Sign-up for anyone, with the same password standard as the admin.
+create or replace function public.sign_up(p_username text, p_password text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := gen_random_uuid();
+  em text := lower(p_username) || '@budget-tracker.local';
+  problem text;
+begin
+  if p_username is null or p_username !~ '^[A-Za-z0-9_.-]{3,32}$' then
+    raise exception 'Username must be 3 to 32 letters, numbers, dots, dashes or underscores.';
+  end if;
+  problem := public.password_problem(p_password);
+  if problem is not null then
+    raise exception '%', problem;
+  end if;
+  if exists (select 1 from auth.users where email = em) then
+    raise exception 'That username is already taken.';
+  end if;
+
+  insert into auth.users (
+    instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+    confirmation_token, recovery_token, email_change_token_new, email_change
+  ) values (
+    '00000000-0000-0000-0000-000000000000', uid, 'authenticated', 'authenticated', em,
+    extensions.crypt(p_password, extensions.gen_salt('bf')), now(),
+    '{"provider":"email","providers":["email"]}'::jsonb, jsonb_build_object('username', p_username), now(), now(),
+    '', '', '', ''
+  );
+  insert into auth.identities (user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
+  values (uid, uid::text, 'email', jsonb_build_object('sub', uid::text, 'email', em, 'email_verified', true), now(), now(), now());
+  insert into public.budgets (user_id) values (uid);
+end $$;
+revoke all on function public.sign_up(text, text) from public;
+grant execute on function public.sign_up(text, text) to anon, authenticated;
+
+-- 5. Private receipts bucket. Each user's files live in a folder named after their user id.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('receipts', 'receipts', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists receipts_own_select on storage.objects;
+drop policy if exists receipts_own_insert on storage.objects;
+drop policy if exists receipts_own_update on storage.objects;
+drop policy if exists receipts_own_delete on storage.objects;
+create policy receipts_own_select on storage.objects for select to authenticated
+  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy receipts_own_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy receipts_own_update on storage.objects for update to authenticated
+  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy receipts_own_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);

@@ -18,9 +18,12 @@ import {
   useStore,
   type Expense,
 } from "@/lib/store";
+import { deleteReceipt, readReceipt, receiptUrl, uploadReceipt } from "@/lib/receipts";
+import { supabaseConfigured } from "@/lib/supabase";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
-type Form = { description: string; amount: string; category: string; date: string; paidWith: string };
+type Form = { description: string; amount: string; category: string; date: string; paidWith: string; receiptPath: string };
+type ReceiptStatus = { state: "idle" | "uploading" | "reading" | "done" | "error"; msg?: string };
 
 export function Tracker() {
   const s = useStore();
@@ -29,13 +32,16 @@ export function Tracker() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [undo, setUndo] = useState<Expense | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptStatus>({ state: "idle" });
   const undoTimer = useRef<number | undefined>(undefined);
 
   if (!s) return <Skeleton />;
 
   const t = today();
   const thisMonth = monthKey(t);
-  const f: Form = form ?? { description: "", amount: "", category: s.categories[0] ?? "Other", date: t, paidWith: "" };
+  const blank: Form = { description: "", amount: "", category: s.categories[0] ?? "Other", date: t, paidWith: "", receiptPath: "" };
+  const f: Form = form ?? blank;
+  const busyReceipt = receipt.state === "uploading" || receipt.state === "reading";
   const one = filter !== "All";
   const list = one ? s.expenses.filter((e) => e.category === filter) : s.expenses;
   const todayList = list.filter((e) => e.date === t);
@@ -66,18 +72,29 @@ export function Tracker() {
       category: f.category,
       date: f.date,
       paidWith: isPaymentMethod(f.paidWith) ? f.paidWith : null,
+      receiptPath: f.receiptPath || null,
     };
+    if (busyReceipt) return setError("Wait for the receipt to finish reading.");
     if (editingId) updateExpense(editingId, data);
     else addExpense(data);
     setEditingId(null);
-    setForm({ description: "", amount: "", category: f.category, date: f.date, paidWith: f.paidWith });
+    setReceipt({ state: "idle" });
+    setForm({ description: "", amount: "", category: f.category, date: f.date, paidWith: f.paidWith, receiptPath: "" });
     document.getElementById("desc")?.focus();
   }
 
   function edit(e: Expense) {
     setEditingId(e.id);
     setError("");
-    setForm({ description: e.description, amount: (e.fils / 1000).toFixed(3), category: e.category, date: e.date, paidWith: e.paidWith ?? "" });
+    setReceipt({ state: "idle" });
+    setForm({
+      description: e.description,
+      amount: (e.fils / 1000).toFixed(3),
+      category: e.category,
+      date: e.date,
+      paidWith: e.paidWith ?? "",
+      receiptPath: e.receiptPath ?? "",
+    });
     const el = document.getElementById("desc");
     el?.focus();
     el?.scrollIntoView({ block: "center" });
@@ -87,6 +104,51 @@ export function Tracker() {
     setEditingId(null);
     setForm(null);
     setError("");
+    setReceipt({ state: "idle" });
+  }
+
+  /** Upload the photo, then fill in the form from what the receipt reader finds. */
+  async function pickReceipt(file: File) {
+    setError("");
+    setReceipt({ state: "uploading" });
+    let path: string;
+    try {
+      path = await uploadReceipt(file);
+    } catch (err) {
+      return setReceipt({ state: "error", msg: err instanceof Error ? err.message : "Upload failed." });
+    }
+    setForm((prev) => ({ ...(prev ?? blank), receiptPath: path }));
+    setReceipt({ state: "reading" });
+    const { reading, error: why } = await readReceipt(path);
+    setForm((prev) => {
+      const cur = { ...(prev ?? blank), receiptPath: path };
+      return {
+        ...cur,
+        amount: reading.fils ? (reading.fils / 1000).toFixed(3) : cur.amount,
+        category: reading.category && s!.categories.includes(reading.category) ? reading.category : cur.category,
+        description: cur.description.trim() || reading.merchant || cur.description,
+        date: reading.date && reading.date <= t ? reading.date : cur.date,
+      };
+    });
+    setReceipt(
+      why
+        ? { state: "error", msg: `Receipt saved, but: ${why}` }
+        : { state: "done", msg: "Filled in from the receipt. Check it, then save." },
+    );
+  }
+
+  function removeReceipt() {
+    const saved = editingId ? s!.expenses.find((x) => x.id === editingId)?.receiptPath : null;
+    if (f.receiptPath && f.receiptPath !== saved) void deleteReceipt(f.receiptPath);
+    setForm({ ...f, receiptPath: "" });
+    setReceipt({ state: "idle" });
+  }
+
+  async function openReceipt(path: string) {
+    const win = window.open("", "_blank"); // open now, so the browser doesn't block it
+    const url = await receiptUrl(path);
+    if (url && win) win.location.href = url;
+    else win?.close();
   }
 
   function remove(e: Expense) {
@@ -171,6 +233,49 @@ export function Tracker() {
         <Card className="lg:sticky lg:top-20">
           <form onSubmit={submit} className="space-y-3" noValidate>
             <h2 className="text-lg font-semibold">{editingId ? "Edit expense" : "Add an expense"}</h2>
+            {supabaseConfigured && (
+              <div className="rounded-lg border border-dashed border-line p-3 text-sm">
+                {f.receiptPath ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-medium">🧾 Receipt attached</span>
+                    <button type="button" onClick={() => void openReceipt(f.receiptPath)} className="text-primary underline">
+                      View
+                    </button>
+                    <button type="button" onClick={removeReceipt} disabled={busyReceipt} className="text-mute underline disabled:opacity-40">
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <label className={`block ${busyReceipt ? "opacity-60" : "cursor-pointer"}`}>
+                    <span className="font-medium">🧾 Add a receipt photo</span>
+                    <span className="block text-[13px] text-mute">We&apos;ll fill in the amount and category for you.</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={busyReceipt}
+                      className="mt-2 block w-full text-[13px] file:mr-3 file:min-h-9 file:rounded-md file:border file:border-line file:bg-soft file:px-3"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) void pickReceipt(file);
+                      }}
+                    />
+                  </label>
+                )}
+                {receipt.state !== "idle" && (
+                  <p
+                    role="status"
+                    className={`mt-2 text-[13px] ${receipt.state === "error" ? "text-accent" : receipt.state === "done" ? "text-good" : "text-mute"}`}
+                  >
+                    {receipt.state === "uploading"
+                      ? "Uploading the photo…"
+                      : receipt.state === "reading"
+                        ? "Reading the receipt…"
+                        : `${receipt.state === "done" ? "✓" : "!"} ${receipt.msg}`}
+                  </p>
+                )}
+              </div>
+            )}
             <label className="block text-sm font-medium">
               What was it?
               <input
@@ -225,7 +330,9 @@ export function Tracker() {
               </p>
             )}
             <div className="flex gap-2">
-              <button className={`${BTN_PRI} flex-1`}>{editingId ? "Save changes" : "Add expense"}</button>
+              <button className={`${BTN_PRI} flex-1`} disabled={busyReceipt}>
+                {editingId ? "Save changes" : "Add expense"}
+              </button>
               {editingId && (
                 <button type="button" onClick={cancelEdit} className={BTN_GHOST}>
                   Cancel
@@ -281,6 +388,14 @@ export function Tracker() {
                           {e.category}
                         </button>
                         {e.paidWith && <span className="text-[13px] text-mute"> · {e.paidWith}</span>}
+                        {e.receiptPath && (
+                          <>
+                            <span className="text-[13px] text-mute"> · </span>
+                            <button onClick={() => void openReceipt(e.receiptPath!)} className="text-[13px] text-primary hover:underline">
+                              🧾 Receipt
+                            </button>
+                          </>
+                        )}
                       </div>
                       <span className="font-semibold tabular-nums">{kd(e.fils)}</span>
                       <span className="flex">

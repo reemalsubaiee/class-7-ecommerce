@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { signOut, useAuth } from "@/lib/auth";
 import { kd, monthKey, refresh, sum, today, useStore, useSync } from "@/lib/store";
 
 const NAV = [
@@ -51,9 +52,23 @@ export function Header() {
             Today: <span className="font-semibold tabular-nums text-ink">{todayTotal === null ? "—" : kd(todayTotal)}</span>
           </span>
           <SyncBadge />
+          <Account />
         </p>
       </div>
     </header>
+  );
+}
+
+function Account() {
+  const auth = useAuth();
+  if (auth.status !== "signed-in") return null;
+  return (
+    <span>
+      {auth.username}
+      <button onClick={() => void signOut()} className="ml-2 text-primary underline">
+        Sign out
+      </button>
+    </span>
   );
 }
 

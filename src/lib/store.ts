@@ -15,6 +15,8 @@ export type Expense = {
   sample?: boolean;
   /** How it was paid, one of PAYMENT_METHODS. Null/undefined when not recorded. */
   paidWith?: PaymentMethod | null;
+  /** Path of the receipt photo in the private "receipts" bucket, e.g. <user id>/<uuid>.jpg. */
+  receiptPath?: string | null;
 };
 
 /** Ways to pay. The database accepts exactly these (expenses.payment_method). */
@@ -62,8 +64,7 @@ function init(): State {
   if (sb) {
     sync = { mode: "supabase", status: "loading" };
     cache = { expenses: [], categories: DEFAULT_CATEGORIES, monthlyBudget: 0 };
-    void refresh();
-    listenForChanges();
+    watchSession();
     return cache;
   }
   sync = { mode: "local", status: "ready" };
@@ -157,6 +158,7 @@ type ExpenseRow = {
   created_at: number;
   sample: boolean;
   payment_method: string | null;
+  receipt_path: string | null;
 };
 
 const toRow = (e: Expense): ExpenseRow => ({
@@ -168,6 +170,7 @@ const toRow = (e: Expense): ExpenseRow => ({
   created_at: e.createdAt,
   sample: e.sample ?? false,
   payment_method: e.paidWith ?? null,
+  receipt_path: e.receiptPath ?? null,
 });
 
 const fromRow = (r: ExpenseRow): Expense => ({
@@ -179,21 +182,49 @@ const fromRow = (r: ExpenseRow): Expense => ({
   createdAt: Number(r.created_at),
   sample: r.sample,
   paidWith: isPaymentMethod(r.payment_method) ? r.payment_method : null,
+  receiptPath: r.receipt_path,
 });
+
+/** The signed-in user. Row Level Security limits every query to their own rows. */
+let userId: string | null = null;
+let channelStarted = false;
+
+/** Loads the user's data on sign-in and clears it on sign-out. */
+function watchSession() {
+  const sb = getSupabase()!;
+  const apply = (id: string | null) => {
+    if (id === userId) return;
+    userId = id;
+    cache = { expenses: [], categories: DEFAULT_CATEGORIES, monthlyBudget: 0 };
+    setSync({ mode: "supabase", status: "loading" });
+    if (!id) return;
+    void refresh();
+    if (!channelStarted) {
+      channelStarted = true;
+      listenForChanges();
+    }
+  };
+  void sb.auth.getSession().then(({ data }) => apply(data.session?.user.id ?? null));
+  sb.auth.onAuthStateChange((_event, session) => {
+    window.setTimeout(() => apply(session?.user.id ?? null), 0);
+  });
+}
 
 let refreshing: Promise<void> | null = null;
 
-/** Loads everything from Supabase into the cache. */
+/** Loads the signed-in user's expenses and budget, and the shared categories. */
 export function refresh(): Promise<void> {
   const sb = getSupabase();
-  if (!sb) return Promise.resolve();
+  if (!sb || !userId) return Promise.resolve();
+  const forUser = userId;
   refreshing ??= (async () => {
-    const [ex, cats, settings] = await Promise.all([
+    const [ex, cats, budget] = await Promise.all([
       sb.from("expenses").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
       sb.from("categories").select("name, position").order("position"),
-      sb.from("settings").select("monthly_budget").eq("id", 1).maybeSingle(),
+      sb.from("budgets").select("monthly_budget").maybeSingle(),
     ]);
-    const err = ex.error ?? cats.error ?? settings.error;
+    if (forUser !== userId) return; // signed out or switched account meanwhile
+    const err = ex.error ?? cats.error ?? budget.error;
     if (err) {
       setSync({ mode: "supabase", status: "error", error: err.message });
       return;
@@ -201,7 +232,7 @@ export function refresh(): Promise<void> {
     cache = {
       expenses: (ex.data as ExpenseRow[]).map(fromRow),
       categories: cats.data?.length ? cats.data.map((c) => c.name as string) : DEFAULT_CATEGORIES,
-      monthlyBudget: settings.data?.monthly_budget ?? 0,
+      monthlyBudget: budget.data?.monthly_budget ?? 300_000,
     };
     setSync({ mode: "supabase", status: "ready" });
   })()
@@ -285,7 +316,7 @@ export function restoreExpense(e: Expense) {
 
 export function setMonthlyBudget(fils: number) {
   const value = Math.max(0, Math.round(fils));
-  persist({ ...read(), monthlyBudget: value }, [() => db().from("settings").upsert({ id: 1, monthly_budget: value })]);
+  persist({ ...read(), monthlyBudget: value }, [() => db().from("budgets").upsert({ user_id: userId, monthly_budget: value })]);
 }
 
 // ---------- categories (admin only: the database refuses changes from anyone else) ----------
@@ -356,13 +387,11 @@ export function loadSamples() {
   ]);
 }
 
+/** Deletes all of the signed-in user's expenses (categories are shared, so they stay). */
 export function clearAll() {
   const s = read();
-  const extra = s.categories.filter((c) => !DEFAULT_CATEGORIES.includes(c));
-  persist({ ...s, expenses: [], categories: DEFAULT_CATEGORIES }, [
+  persist(sync.mode === "local" ? { ...s, expenses: [], categories: DEFAULT_CATEGORIES } : { ...s, expenses: [] }, [
     () => db().from("expenses").delete().not("id", "is", null),
-    () => db().from("categories").upsert(categoryRows(DEFAULT_CATEGORIES)),
-    () => (extra.length ? db().from("categories").delete().in("name", extra) : Promise.resolve({ error: null })),
   ]);
 }
 

@@ -8,7 +8,10 @@
 --
 -- Run admin.sql after this file. It adds real admin accounts (Supabase Auth),
 -- the password standard, and replaces the open policy on categories so only
--- admins can add, rename or delete them. Expenses and settings stay open.
+-- admins can add, rename or delete them.
+-- Then run accounts.sql. It gives every expense an owner, replaces settings with
+-- per-user budgets, closes the open policies (sign-in required) and adds the
+-- private receipts bucket.
 
 -- Categories ---------------------------------------------------------------
 create table if not exists public.categories (
