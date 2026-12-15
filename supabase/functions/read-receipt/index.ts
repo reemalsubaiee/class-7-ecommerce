@@ -3,7 +3,7 @@
 // and suggests the amount (KD), shop name, category and date, using a vision model on OpenRouter.
 //
 // Secrets (Supabase Dashboard → Edge Functions → Secrets). Never put them in this file:
-//   OPENROUTER_API_KEY  required
+//   BTKey               required: the OpenRouter API key (OPENROUTER_API_KEY also works)
 //   OPENROUTER_MODEL    optional, defaults to anthropic/claude-haiku-5.5
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -16,6 +16,12 @@ const CORS = {
 };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+// Every failure carries a `reason` code. The website turns it into its own plain words, so users learn
+// why (e.g. no total found) without seeing technical details:
+//   not_set_up · not_available · busy · no_answer · not_found · no_total · unreadable
+const fail = (reason: string, error: string, status: number, extra: Record<string, unknown> = {}) =>
+  json({ reason, error, ...extra }, status);
 
 const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
 
@@ -43,14 +49,20 @@ Deno.serve(async (req) => {
     return json({ error: "That isn't one of your receipt photos." }, 400);
   }
 
-  const key = Deno.env.get("OPENROUTER_API_KEY");
-  if (!key) return json({ error: "Receipt reading isn't set up yet: add the OPENROUTER_API_KEY secret in Supabase." }, 503);
+  const key = (Deno.env.get("BTKey") || Deno.env.get("OPENROUTER_API_KEY") || "").trim();
+  // Admin note (logs only): add the BTKey secret to switch reading on.
+  if (!key) {
+    // Names only (never values), to spot a secret saved under a slightly different name.
+    const similar = Object.keys(Deno.env.toObject()).filter((n) => /open|router|key/i.test(n) && !n.startsWith("SUPABASE"));
+    console.error(`read-receipt: no BTKey secret. Similar names: ${similar.map((n) => JSON.stringify(n)).join(", ") || "none"}`);
+    return fail("not_set_up", "Automatic reading isn't switched on.", 503);
+  }
 
   const [file, cats] = await Promise.all([
     sb.storage.from("receipts").download(path),
     sb.from("categories").select("name").order("position"),
   ]);
-  if (file.error || !file.data) return json({ error: "Couldn't open that receipt." }, 404);
+  if (file.error || !file.data) return fail("not_found", "Couldn't open that receipt.", 404);
   const categories = (cats.data ?? []).map((c) => String(c.name));
   if (!categories.length) categories.push("Other");
 
@@ -80,15 +92,14 @@ Deno.serve(async (req) => {
       }),
     });
   } catch {
-    return json({ error: "Couldn't reach OpenRouter." }, 502);
+    return fail("no_answer", "Couldn't reach OpenRouter.", 502);
   }
   if (!res.ok) {
-    const why =
-      res.status === 401 ? "OpenRouter didn't accept the API key." :
-      res.status === 402 ? "The OpenRouter account is out of credit." :
-      res.status === 429 ? "OpenRouter is busy. Try again in a moment." :
-      `OpenRouter error ${res.status}.`;
-    return json({ error: why }, 502);
+    // Key and credit problems stay in the logs; users only hear it isn't available.
+    console.error("OpenRouter error", res.status);
+    if (res.status === 401 || res.status === 402 || res.status === 403) return fail("not_available", `OpenRouter error ${res.status}.`, 502);
+    if (res.status === 429) return fail("busy", "OpenRouter is busy.", 502);
+    return fail("no_answer", `OpenRouter error ${res.status}.`, 502);
   }
 
   const text: string = (await res.json().catch(() => null))?.choices?.[0]?.message?.content ?? "";
@@ -96,7 +107,7 @@ Deno.serve(async (req) => {
   try {
     raw = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] ?? "{}");
   } catch {
-    return json({ error: "Couldn't read that receipt. Fill it in by hand." }, 422);
+    return fail("unreadable", "The answer wasn't readable.", 422);
   }
 
   // Never trust the model's answer as-is: check every field.
@@ -107,6 +118,6 @@ Deno.serve(async (req) => {
   const merchant = String(raw.merchant ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
   const date = typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) && raw.date <= today ? raw.date : null;
 
-  if (fils === null) return json({ error: "Couldn't find a total on that receipt. Fill it in by hand.", merchant, category, date }, 422);
+  if (fils === null) return fail("no_total", "No total found.", 422, { merchant, category, date });
   return json({ fils, merchant, category, date });
 });

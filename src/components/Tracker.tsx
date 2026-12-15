@@ -131,7 +131,7 @@ export function Tracker() {
     }
     setForm((prev) => ({ ...(prev ?? blank), receiptPath: path }));
     setReceipt({ state: "reading" });
-    const { reading, ok } = await readReceipt(path);
+    const { reading, ok, why } = await readReceipt(path);
     let stillHere = true;
     setForm((prev) => {
       const cur = prev ?? blank;
@@ -150,10 +150,12 @@ export function Tracker() {
       };
     });
     if (!stillHere) return;
+    // Couldn't read it: put the cursor where the user writes it by hand.
+    if (!(ok && reading.fils)) document.getElementById("desc")?.focus();
     setReceipt(
       ok && reading.fils
         ? { state: "done", msg: "Filled in from your receipt. Check it, then save." }
-        : { state: "failed" },
+        : { state: "failed", msg: why },
     );
   }
 
@@ -493,9 +495,14 @@ function ReceiptMessage({ status }: { status: ReceiptStatus }) {
     );
   }
   return (
-    <p role="status" className="mt-3 text-[13px] text-mute">
-      <span className="font-medium text-ink">Your photo is saved, but I couldn&apos;t read it this time.</span> No problem: pick the
-      category and write the description yourself below.
+    <p role="status" className="mt-3 rounded-md bg-soft p-2 text-[13px] text-ink">
+      <span className="font-semibold">Unable to read file, write it manually:</span> you pick the category or write the
+      description yourself below. Your photo is still attached.
+      {status.msg && (
+        <span className="mt-1 block text-mute">
+          <span className="font-medium text-ink">Why:</span> {status.msg}
+        </span>
+      )}
     </p>
   );
 }

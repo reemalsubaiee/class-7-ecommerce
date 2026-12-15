@@ -60,7 +60,7 @@ Receipt photos live in the Storage bucket **`receipts`**:
 
 If the AI fails (no key, no credit, unreadable photo, OpenRouter down), the photo stays attached and the website says so kindly: you pick the category and write the description yourself.
 
-The OpenRouter key is a Supabase secret named `OPENROUTER_API_KEY` (Dashboard → Edge Functions → Secrets). It is never in this repo or in the browser.
+The OpenRouter key is a Supabase secret named `BTKey` (Dashboard → Edge Functions → Secrets; the name `OPENROUTER_API_KEY` also works). It is never in this repo or in the browser.
 Without it, receipts still upload and you fill in the amount yourself.
 
 ### `categories` — the list you can filter by

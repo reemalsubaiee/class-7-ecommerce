@@ -94,19 +94,42 @@ export async function uploadReceipt(file: File): Promise<string> {
 }
 
 /**
- * Asks the read-receipt function for the amount, shop, category and date.
- * `ok: false` means it couldn't read it; the reason stays in the server logs, not on screen.
+ * Why the receipt couldn't be read, in plain words. The server sends only a reason code;
+ * the website writes the sentence, so no technical details reach the user.
  */
-export async function readReceipt(path: string): Promise<{ reading: ReceiptReading; ok: boolean }> {
+const WHY: Record<string, string> = {
+  not_set_up: "Automatic reading isn't switched on yet, so the photo wasn't read.",
+  not_available: "Automatic reading isn't available right now.",
+  busy: "The reader is busy right now. You can remove the photo and try again in a minute.",
+  no_answer: "The reader didn't answer in time.",
+  not_found: "The photo couldn't be opened for reading.",
+  no_total: "No total amount could be found on the photo. A clear, straight-on photo of the whole receipt works best.",
+  unreadable: "The photo couldn't be read clearly. A sharper, well-lit photo works best.",
+};
+const WHY_DEFAULT = "Something went wrong while reading the photo.";
+
+/**
+ * Asks the read-receipt function for the amount, shop, category and date.
+ * On failure, `why` says what went wrong in plain words. When only the total is missing,
+ * `reading` still carries the shop, category and date it found.
+ */
+export async function readReceipt(path: string): Promise<{ reading: ReceiptReading; ok: boolean; why?: string }> {
   const sb = getSupabase();
-  if (!sb) return { reading: {}, ok: false };
+  if (!sb) return { reading: {}, ok: false, why: WHY.not_available };
   try {
     const { data, error } = await sb.functions.invoke("read-receipt", { body: { path } });
     if (!error) return { reading: data as ReceiptReading, ok: true };
+    if (error instanceof FunctionsHttpError) {
+      const body = await error.context.json().catch(() => null);
+      const reason = typeof body?.reason === "string" ? body.reason : "";
+      const partial: ReceiptReading =
+        reason === "no_total" ? { merchant: body.merchant, category: body.category, date: body.date } : {};
+      return { reading: partial, ok: false, why: WHY[reason] ?? WHY_DEFAULT };
+    }
   } catch {
     // Network trouble.
   }
-  return { reading: {}, ok: false };
+  return { reading: {}, ok: false, why: WHY.no_answer };
 }
 
 /** Removes a receipt photo that was attached but never saved with an expense. */
