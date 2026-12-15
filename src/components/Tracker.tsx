@@ -18,7 +18,7 @@ import {
   useStore,
   type Expense,
 } from "@/lib/store";
-import { RECEIPT_ACCEPT, ReceiptError, deleteReceipt, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
+import { RECEIPT_ACCEPT, ReceiptError, deleteReceipt, originalAmount, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
 import { supabaseConfigured } from "@/lib/supabase";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
@@ -154,7 +154,14 @@ export function Tracker() {
     if (!(ok && reading.fils)) document.getElementById("desc")?.focus();
     setReceipt(
       ok && reading.fils
-        ? { state: "done", msg: "Filled in from your receipt. Check it, then save." }
+        ? {
+            state: "done",
+            msg: reading.original
+              ? `Filled in from your receipt. The total was ${originalAmount(reading.original)}, converted to KD at today's rate${
+                  reading.original.rate ? ` (1 ${reading.original.currency} = ${reading.original.rate.toFixed(3)} KD)` : ""
+                }. Check it, then save.`
+              : "Filled in from your receipt. Check it, then save.",
+          }
         : { state: "failed", msg: why },
     );
   }

@@ -5,7 +5,25 @@ import { FunctionsHttpError } from "@supabase/supabase-js";
 import { getSupabase } from "./supabase";
 
 /** What the receipt reader suggests. Every field may be missing; the user checks before saving. */
-export type ReceiptReading = { fils?: number; merchant?: string; category?: string; date?: string | null };
+export type ReceiptReading = {
+  fils?: number;
+  merchant?: string;
+  category?: string;
+  date?: string | null;
+  /** Set when the receipt was in another currency and was converted to KD at today's rate. */
+  original?: { amount: number; currency: string; rate?: number };
+};
+
+/** e.g. "$19.65 (US dollars)" for the conversion note. */
+export function originalAmount(o: { amount: number; currency: string }) {
+  try {
+    const money = new Intl.NumberFormat("en-US", { style: "currency", currency: o.currency }).format(o.amount);
+    const name = new Intl.DisplayNames(["en"], { type: "currency" }).of(o.currency);
+    return name && name !== o.currency ? `${money} (${name})` : money;
+  } catch {
+    return `${o.amount} ${o.currency}`;
+  }
+}
 
 /** Receipts must be JPG or PNG pictures of at most 5 MB. The bucket enforces the same rules. */
 export const RECEIPT_MAX_BYTES = 5 * 1024 * 1024;
@@ -105,6 +123,7 @@ const WHY: Record<string, string> = {
   not_found: "The photo couldn't be opened for reading.",
   no_total: "No total amount could be found on the photo. A clear, straight-on photo of the whole receipt works best.",
   unreadable: "The photo couldn't be read clearly. A sharper, well-lit photo works best.",
+  no_rate: "The total isn't in KD, and it couldn't be converted to KD right now.",
 };
 const WHY_DEFAULT = "Something went wrong while reading the photo.";
 
@@ -123,8 +142,12 @@ export async function readReceipt(path: string): Promise<{ reading: ReceiptReadi
       const body = await error.context.json().catch(() => null);
       const reason = typeof body?.reason === "string" ? body.reason : "";
       const partial: ReceiptReading =
-        reason === "no_total" ? { merchant: body.merchant, category: body.category, date: body.date } : {};
-      return { reading: partial, ok: false, why: WHY[reason] ?? WHY_DEFAULT };
+        reason === "no_total" || reason === "no_rate" ? { merchant: body.merchant, category: body.category, date: body.date } : {};
+      const why =
+        reason === "no_rate" && body?.original?.currency
+          ? `The total is ${originalAmount(body.original)}, and it couldn't be converted to KD right now. Please enter the KD amount yourself.`
+          : (WHY[reason] ?? WHY_DEFAULT);
+      return { reading: partial, ok: false, why };
     }
   } catch {
     // Network trouble.
