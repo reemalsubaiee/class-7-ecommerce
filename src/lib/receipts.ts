@@ -10,6 +10,8 @@ export type ReceiptReading = {
   merchant?: string;
   category?: string;
   date?: string | null;
+  /** "Cash", "K-Net", "Credit card" or "Apple Pay"; "" when the receipt doesn't show it. */
+  paidWith?: string;
   /** Set when the receipt was in another currency and was converted to KD at today's rate. */
   original?: { amount: number; currency: string; rate?: number };
 };
@@ -142,7 +144,7 @@ export async function readReceipt(path: string): Promise<{ reading: ReceiptReadi
       const body = await error.context.json().catch(() => null);
       const reason = typeof body?.reason === "string" ? body.reason : "";
       const partial: ReceiptReading =
-        reason === "no_total" || reason === "no_rate" ? { merchant: body.merchant, category: body.category, date: body.date } : {};
+        reason === "no_total" || reason === "no_rate" ? { merchant: body.merchant, category: body.category, date: body.date, paidWith: body.paidWith } : {};
       const why =
         reason === "no_rate" && body?.original?.currency
           ? `The total is ${originalAmount(body.original)}, and it couldn't be converted to KD right now. Please enter the KD amount yourself.`

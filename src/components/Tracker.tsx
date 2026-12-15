@@ -24,9 +24,9 @@ import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } 
 
 type Form = { description: string; amount: string; category: string; date: string; paidWith: string; receiptPath: string };
 /** The fields the receipt reader fills in, in the order they appear on the form. */
-const READ_FIELDS = ["description", "amount", "category", "date"] as const;
+const READ_FIELDS = ["description", "amount", "category", "date", "paidWith"] as const;
 type ReadField = (typeof READ_FIELDS)[number];
-const FIELD_ID: Record<ReadField, string> = { description: "desc", amount: "amt", category: "cat", date: "date" };
+const FIELD_ID: Record<ReadField, string> = { description: "desc", amount: "amt", category: "cat", date: "date", paidWith: "paid" };
 /**
  * refused: the file wasn't accepted (nothing uploaded). done: every field was read.
  * partial: some fields were read; the rest are in `missing` and shown in red. failed: nothing could be read.
@@ -170,6 +170,7 @@ export function Tracker() {
           reading.category && free("category") && s!.categories.includes(reading.category) ? reading.category : cur.category,
         description: reading.merchant && free("description") && !cur.description.trim() ? reading.merchant : cur.description,
         date: reading.date && free("date") && reading.date <= t ? reading.date : cur.date,
+        paidWith: isPaymentMethod(reading.paidWith) && free("paidWith") ? reading.paidWith : cur.paidWith,
       };
     });
     if (!stillHere) return;
@@ -180,6 +181,7 @@ export function Tracker() {
       amount: !!reading.fils,
       category: !!reading.category && s!.categories.includes(reading.category),
       date: !!reading.date && reading.date <= t,
+      paidWith: isPaymentMethod(reading.paidWith),
     };
     const missing = READ_FIELDS.filter((k) => !read[k] && !touched.current.has(k));
     const converted = reading.original
@@ -187,7 +189,7 @@ export function Tracker() {
           reading.original.rate ? ` (1 ${reading.original.currency} = ${reading.original.rate.toFixed(3)} KD)` : ""
         }.`
       : "";
-    // Put the cursor in the first box the user has to type in. (Category and date are left alone: leaving
+    // Put the cursor in the first box the user has to type in. (Category, date and paid with are left alone: leaving
     // a red one counts as "checked", so focusing them here would clear the red before the user sees it.)
     const typeFirst = missing.find((k) => k === "description" || k === "amount");
     if (typeFirst) document.getElementById(FIELD_ID[typeFirst])?.focus();
@@ -400,14 +402,39 @@ export function Tracker() {
               </label>
               <label className="block text-sm font-medium">
                 Paid with
-                <select value={f.paidWith} onChange={(e) => set("paidWith", e.target.value)} className={`${INPUT} mt-1 font-normal`}>
+                <select
+                  id="paid"
+                  value={f.paidWith}
+                  onChange={(e) => set("paidWith", e.target.value)}
+                  onBlur={() => unread("paidWith") && set("paidWith", f.paidWith)}
+                  aria-invalid={unread("paidWith") || undefined}
+                  aria-describedby={unread("paidWith") ? "paid-unread" : undefined}
+                  style={redBox("paidWith")}
+                  className={`${INPUT} mt-1 font-normal`}
+                >
                   <option value="">Not recorded</option>
                   {PAYMENT_METHODS.map((m) => (
                     <option key={m}>{m}</option>
                   ))}
                 </select>
+                {redNote("paidWith")}
               </label>
             </div>
+            {f.date && monthKey(f.date) !== thisMonth && (
+              <div role="status" className="rounded-md border bg-soft p-2 text-[13px] text-ink" style={{ borderColor: "var(--warn)" }}>
+                <p>
+                  <span className="font-semibold">⚠ This date is in {monthName(f.date)}</span>, so it counts toward that
+                  month&apos;s budget, not {monthName(t)}&apos;s.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => set("date", t)}
+                  className="mt-1 min-h-9 rounded-md border border-line bg-card px-3 font-medium hover:bg-soft"
+                >
+                  Use today&apos;s date
+                </button>
+              </div>
+            )}
             {error && (
               <p role="alert" className="text-sm text-accent">
                 ✕ {error}
@@ -540,6 +567,12 @@ function ReceiptPicture({ path, big = false }: { path: string; big?: boolean }) 
 }
 
 /** What's happening with the receipt: thinking face while waiting, then the outcome. */
+/** "February 2026" for "2026-02-09". */
+function monthName(date: string) {
+  const [y, m] = date.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+}
+
 function ReceiptMessage({ status }: { status: ReceiptStatus }) {
   if (status.state === "idle") return null;
   if (status.state === "uploading" || status.state === "reading") {
