@@ -45,16 +45,19 @@ Indexes: `expenses_date_idx` on `date`, and `expenses_user_date_idx` on `(user_i
 
 Receipt photos live in the Storage bucket **`receipts`**:
 
-- **Private.** There are no public links. A photo opens only through a signed link that works for 5 minutes, made for its owner.
+- **Private.** There are no public links. The website shows each picture through a signed link made for its owner that expires after an hour.
 - **One folder per person**, named after their user id. Storage policies let you read, upload, replace and delete only inside your own folder.
-- **Pictures only** (JPEG, PNG, WebP), at most 5 MB. The app shrinks photos to a JPEG of at most 1600 px before uploading.
+- **JPG and PNG only, at most 5 MB.** The website checks the file's name, type, size and first bytes (so a renamed file is caught) and politely says no to anything else, without uploading it. The bucket enforces the same rules too.
+- The picked file is uploaded as it is. Its path is saved in the expense's `receipt_path`, and the picture shows in the form and as a small thumbnail next to the expense; tapping it opens it full size.
 
-**Automatic fill-in.** When you add a receipt photo on the Tracker page, the app uploads it and calls the Edge Function `read-receipt`:
+**Automatic fill-in.** When you add a receipt photo on the Tracker page, the app uploads it and calls the Edge Function `read-receipt`. A thinking face 🤔 shows while it waits, and you can keep typing:
 
 1. It checks you're signed in and that the photo is in your own folder.
 2. It downloads the photo as you (so storage rules still apply) and sends it to an AI model through **OpenRouter** (default model `anthropic/claude-haiku-5.5`, set `OPENROUTER_MODEL` to change it).
 3. It returns the total (in fils), the shop name, a category from your list and the date, each checked before it's used (e.g. no future dates, unknown categories become **Other**).
-4. The form fills in; you check it and press **Add expense**. Nothing is saved without you.
+4. The form fills in, but never overwrites a field you already typed in. You check it and press **Add expense**. Nothing is saved without you.
+
+If the AI fails (no key, no credit, unreadable photo, OpenRouter down), the photo stays attached and the website says so kindly: you pick the category and write the description yourself.
 
 The OpenRouter key is a Supabase secret named `OPENROUTER_API_KEY` (Dashboard → Edge Functions → Secrets). It is never in this repo or in the browser.
 Without it, receipts still upload and you fill in the amount yourself.

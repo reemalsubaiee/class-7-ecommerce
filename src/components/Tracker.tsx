@@ -18,12 +18,15 @@ import {
   useStore,
   type Expense,
 } from "@/lib/store";
-import { deleteReceipt, readReceipt, receiptUrl, uploadReceipt } from "@/lib/receipts";
+import { RECEIPT_ACCEPT, deleteReceipt, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
 import { supabaseConfigured } from "@/lib/supabase";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
 type Form = { description: string; amount: string; category: string; date: string; paidWith: string; receiptPath: string };
-type ReceiptStatus = { state: "idle" | "uploading" | "reading" | "done" | "error"; msg?: string };
+/**
+ * refused: the file wasn't accepted (nothing uploaded). failed: the photo is saved but the AI couldn't read it.
+ */
+type ReceiptStatus = { state: "idle" | "uploading" | "reading" | "done" | "refused" | "failed"; msg?: string };
 
 export function Tracker() {
   const s = useStore();
@@ -33,6 +36,8 @@ export function Tracker() {
   const [error, setError] = useState("");
   const [undo, setUndo] = useState<Expense | null>(null);
   const [receipt, setReceipt] = useState<ReceiptStatus>({ state: "idle" });
+  /** Fields the user changed themself since picking a receipt: the AI never overwrites those. */
+  const touched = useRef(new Set<keyof Form>());
   const undoTimer = useRef<number | undefined>(undefined);
 
   if (!s) return <Skeleton />;
@@ -42,6 +47,7 @@ export function Tracker() {
   const blank: Form = { description: "", amount: "", category: s.categories[0] ?? "Other", date: t, paidWith: "", receiptPath: "" };
   const f: Form = form ?? blank;
   const busyReceipt = receipt.state === "uploading" || receipt.state === "reading";
+  const uploading = receipt.state === "uploading";
   const one = filter !== "All";
   const list = one ? s.expenses.filter((e) => e.category === filter) : s.expenses;
   const todayList = list.filter((e) => e.date === t);
@@ -56,6 +62,7 @@ export function Tracker() {
   }
 
   const set = (k: keyof Form, v: string) => {
+    touched.current.add(k);
     setError("");
     setForm({ ...f, [k]: v });
   };
@@ -74,7 +81,7 @@ export function Tracker() {
       paidWith: isPaymentMethod(f.paidWith) ? f.paidWith : null,
       receiptPath: f.receiptPath || null,
     };
-    if (busyReceipt) return setError("Wait for the receipt to finish reading.");
+    if (uploading) return setError("Wait a moment: the receipt photo is still uploading.");
     if (editingId) updateExpense(editingId, data);
     else addExpense(data);
     setEditingId(null);
@@ -107,33 +114,44 @@ export function Tracker() {
     setReceipt({ state: "idle" });
   }
 
-  /** Upload the photo, then fill in the form from what the receipt reader finds. */
+  /** Check the file, upload it, then fill in the form from what the receipt reader finds. */
   async function pickReceipt(file: File) {
     setError("");
+    const problem = await receiptProblem(file);
+    if (problem) return setReceipt({ state: "refused", msg: problem });
+    touched.current = new Set();
     setReceipt({ state: "uploading" });
     let path: string;
     try {
       path = await uploadReceipt(file);
     } catch (err) {
-      return setReceipt({ state: "error", msg: err instanceof Error ? err.message : "Upload failed." });
+      return setReceipt({ state: "refused", msg: err instanceof Error ? err.message : "Sorry, the upload didn't work. Please try again." });
     }
     setForm((prev) => ({ ...(prev ?? blank), receiptPath: path }));
     setReceipt({ state: "reading" });
     const { reading, error: why } = await readReceipt(path);
+    let stillHere = true;
     setForm((prev) => {
-      const cur = { ...(prev ?? blank), receiptPath: path };
+      const cur = prev ?? blank;
+      if (cur.receiptPath !== path) {
+        stillHere = false; // saved or removed meanwhile: leave the form alone
+        return prev;
+      }
+      const free = (k: keyof Form) => !touched.current.has(k);
       return {
         ...cur,
-        amount: reading.fils ? (reading.fils / 1000).toFixed(3) : cur.amount,
-        category: reading.category && s!.categories.includes(reading.category) ? reading.category : cur.category,
-        description: cur.description.trim() || reading.merchant || cur.description,
-        date: reading.date && reading.date <= t ? reading.date : cur.date,
+        amount: reading.fils && free("amount") ? (reading.fils / 1000).toFixed(3) : cur.amount,
+        category:
+          reading.category && free("category") && s!.categories.includes(reading.category) ? reading.category : cur.category,
+        description: reading.merchant && free("description") && !cur.description.trim() ? reading.merchant : cur.description,
+        date: reading.date && free("date") && reading.date <= t ? reading.date : cur.date,
       };
     });
+    if (!stillHere) return;
     setReceipt(
       why
-        ? { state: "error", msg: `Receipt saved, but: ${why}` }
-        : { state: "done", msg: "Filled in from the receipt. Check it, then save." },
+        ? { state: "failed", msg: why }
+        : { state: "done", msg: "Filled in from your receipt. Check it, then save." },
     );
   }
 
@@ -142,13 +160,6 @@ export function Tracker() {
     if (f.receiptPath && f.receiptPath !== saved) void deleteReceipt(f.receiptPath);
     setForm({ ...f, receiptPath: "" });
     setReceipt({ state: "idle" });
-  }
-
-  async function openReceipt(path: string) {
-    const win = window.open("", "_blank"); // open now, so the browser doesn't block it
-    const url = await receiptUrl(path);
-    if (url && win) win.location.href = url;
-    else win?.close();
   }
 
   function remove(e: Expense) {
@@ -236,22 +247,30 @@ export function Tracker() {
             {supabaseConfigured && (
               <div className="rounded-lg border border-dashed border-line p-3 text-sm">
                 {f.receiptPath ? (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="font-medium">🧾 Receipt attached</span>
-                    <button type="button" onClick={() => void openReceipt(f.receiptPath)} className="text-primary underline">
-                      View
-                    </button>
-                    <button type="button" onClick={removeReceipt} disabled={busyReceipt} className="text-mute underline disabled:opacity-40">
-                      Remove
-                    </button>
+                  <div className="flex items-start gap-3">
+                    <ReceiptPicture path={f.receiptPath} big />
+                    <div className="space-y-1">
+                      <p className="font-medium">🧾 Receipt attached</p>
+                      <p className="text-[13px] text-mute">Tap the picture to see it full size.</p>
+                      <button
+                        type="button"
+                        onClick={removeReceipt}
+                        disabled={busyReceipt}
+                        className="text-[13px] text-mute underline disabled:opacity-40"
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <label className={`block ${busyReceipt ? "opacity-60" : "cursor-pointer"}`}>
                     <span className="font-medium">🧾 Add a receipt photo</span>
-                    <span className="block text-[13px] text-mute">We&apos;ll fill in the amount and category for you.</span>
+                    <span className="block text-[13px] text-mute">
+                      JPG or PNG, up to 5 MB. We&apos;ll try to fill in the amount and category for you.
+                    </span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept={RECEIPT_ACCEPT}
                       disabled={busyReceipt}
                       className="mt-2 block w-full text-[13px] file:mr-3 file:min-h-9 file:rounded-md file:border file:border-line file:bg-soft file:px-3"
                       onChange={(e) => {
@@ -262,18 +281,7 @@ export function Tracker() {
                     />
                   </label>
                 )}
-                {receipt.state !== "idle" && (
-                  <p
-                    role="status"
-                    className={`mt-2 text-[13px] ${receipt.state === "error" ? "text-accent" : receipt.state === "done" ? "text-good" : "text-mute"}`}
-                  >
-                    {receipt.state === "uploading"
-                      ? "Uploading the photo…"
-                      : receipt.state === "reading"
-                        ? "Reading the receipt…"
-                        : `${receipt.state === "done" ? "✓" : "!"} ${receipt.msg}`}
-                  </p>
-                )}
+                <ReceiptMessage status={receipt} />
               </div>
             )}
             <label className="block text-sm font-medium">
@@ -330,7 +338,7 @@ export function Tracker() {
               </p>
             )}
             <div className="flex gap-2">
-              <button className={`${BTN_PRI} flex-1`} disabled={busyReceipt}>
+              <button className={`${BTN_PRI} flex-1`} disabled={uploading}>
                 {editingId ? "Save changes" : "Add expense"}
               </button>
               {editingId && (
@@ -388,15 +396,8 @@ export function Tracker() {
                           {e.category}
                         </button>
                         {e.paidWith && <span className="text-[13px] text-mute"> · {e.paidWith}</span>}
-                        {e.receiptPath && (
-                          <>
-                            <span className="text-[13px] text-mute"> · </span>
-                            <button onClick={() => void openReceipt(e.receiptPath!)} className="text-[13px] text-primary hover:underline">
-                              🧾 Receipt
-                            </button>
-                          </>
-                        )}
                       </div>
+                      {e.receiptPath && <ReceiptPicture path={e.receiptPath} />}
                       <span className="font-semibold tabular-nums">{kd(e.fils)}</span>
                       <span className="flex">
                         <button onClick={() => edit(e)} className="min-h-11 px-2 text-sm text-primary hover:underline">
@@ -437,5 +438,63 @@ export function Tracker() {
         </div>
       )}
     </div>
+  );
+}
+
+/** A receipt photo from the private bucket. Opens full size in a new tab. */
+function ReceiptPicture({ path, big = false }: { path: string; big?: boolean }) {
+  const url = useReceiptUrl(path);
+  const box = big ? "h-24 w-20" : "h-11 w-11";
+  if (!url) {
+    return (
+      <span
+        className={`${box} grid shrink-0 place-items-center rounded-md border border-line bg-soft text-[11px] text-mute`}
+        title={url === null ? "This picture can't be shown right now" : "Loading the picture"}
+      >
+        {url === null ? "🧾" : "…"}
+      </span>
+    );
+  }
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="shrink-0" title="Open the receipt full size">
+      {/* eslint-disable-next-line @next/next/no-img-element -- signed, expiring private links; nothing to optimise */}
+      <img src={url} alt="Receipt photo" className={`${box} rounded-md border border-line bg-soft object-cover`} />
+    </a>
+  );
+}
+
+/** What's happening with the receipt: thinking face while waiting, then the outcome. */
+function ReceiptMessage({ status }: { status: ReceiptStatus }) {
+  if (status.state === "idle") return null;
+  if (status.state === "uploading" || status.state === "reading") {
+    return (
+      <p role="status" className="mt-3 flex items-center gap-2 text-[13px] text-mute">
+        <span aria-hidden className="text-2xl motion-safe:animate-bounce">
+          🤔
+        </span>
+        {status.state === "uploading" ? "Uploading your photo…" : "Thinking… reading your receipt. You can keep typing meanwhile."}
+      </p>
+    );
+  }
+  if (status.state === "done") {
+    return (
+      <p role="status" className="mt-3 text-[13px] text-good">
+        ✓ {status.msg}
+      </p>
+    );
+  }
+  if (status.state === "refused") {
+    return (
+      <p role="alert" className="mt-3 text-[13px] text-accent">
+        {status.msg}
+      </p>
+    );
+  }
+  return (
+    <p role="status" className="mt-3 text-[13px] text-mute">
+      <span className="font-medium text-ink">Your photo is saved, but I couldn&apos;t read it this time.</span> No problem: pick the
+      category and write the description yourself below.
+      <span className="mt-0.5 block text-[12px]">({status.msg})</span>
+    </p>
   );
 }

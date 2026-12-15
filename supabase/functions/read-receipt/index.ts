@@ -17,7 +17,7 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
+const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -67,16 +67,21 @@ Deno.serve(async (req) => {
     'If this is not a receipt or the total is unreadable, reply {"total_kd": null, "merchant": "", "category": "Other", "date": null}.',
   ].join("\n");
 
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Budget Tracker" },
-    body: JSON.stringify({
-      model: Deno.env.get("OPENROUTER_MODEL") || "anthropic/claude-haiku-5.5",
-      temperature: 0,
-      max_tokens: 300,
-      messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: image } }] }],
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Budget Tracker" },
+      body: JSON.stringify({
+        model: Deno.env.get("OPENROUTER_MODEL") || "anthropic/claude-haiku-5.5",
+        temperature: 0,
+        max_tokens: 300,
+        messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: image } }] }],
+      }),
+    });
+  } catch {
+    return json({ error: "Couldn't reach OpenRouter." }, 502);
+  }
   if (!res.ok) {
     const why =
       res.status === 401 ? "OpenRouter didn't accept the API key." :
@@ -86,7 +91,7 @@ Deno.serve(async (req) => {
     return json({ error: why }, 502);
   }
 
-  const text: string = (await res.json())?.choices?.[0]?.message?.content ?? "";
+  const text: string = (await res.json().catch(() => null))?.choices?.[0]?.message?.content ?? "";
   let raw: Record<string, unknown> = {};
   try {
     raw = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] ?? "{}");

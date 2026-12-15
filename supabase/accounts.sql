@@ -89,7 +89,7 @@ grant execute on function public.sign_up(text, text) to anon, authenticated;
 
 -- 5. Private receipts bucket. Each user's files live in a folder named after their user id.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('receipts', 'receipts', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+values ('receipts', 'receipts', false, 5242880, array['image/jpeg', 'image/png'])
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists receipts_own_select on storage.objects;
