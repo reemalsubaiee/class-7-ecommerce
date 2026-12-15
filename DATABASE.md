@@ -57,7 +57,7 @@ Receipt photos live in the Storage bucket **`receipts`**:
 2. It downloads the photo as you (so storage rules still apply) and sends it to an AI model through **OpenRouter** (default model `anthropic/claude-haiku-5.5`, set `OPENROUTER_MODEL` to change it).
 3. It returns the total (in fils), the shop name, a category from your list and the date, each checked before it's used (e.g. no future dates, unknown categories become **Other**).
    Receipts in another currency (e.g. $19.65) are converted to KD at today's rate from open.er-api.com (free, no key), and the form says so: *The total was $19.65 (US Dollar), converted to KD at today's rate (1 USD = 0.314 KD).*
-4. The form fills in, but never overwrites a field you already typed in. You check it and press **Add expense**. Nothing is saved without you.
+4. The form fills in every field that was read, but never overwrites a field you already typed in. Fields that couldn't be read (shop, amount, category or date) get a red outline and a red note until you fill them in, so a failed read never leaves you guessing which parts to check. You check it and press **Add expense**. Nothing is saved without you.
 
 If the AI fails (no key, no credit, unreadable photo, OpenRouter down), the photo stays attached and the website says so kindly: you pick the category and write the description yourself.
 

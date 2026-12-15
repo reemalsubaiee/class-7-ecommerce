@@ -23,10 +23,21 @@ import { supabaseConfigured } from "@/lib/supabase";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
 type Form = { description: string; amount: string; category: string; date: string; paidWith: string; receiptPath: string };
+/** The fields the receipt reader fills in, in the order they appear on the form. */
+const READ_FIELDS = ["description", "amount", "category", "date"] as const;
+type ReadField = (typeof READ_FIELDS)[number];
+const FIELD_ID: Record<ReadField, string> = { description: "desc", amount: "amt", category: "cat", date: "date" };
 /**
- * refused: the file wasn't accepted (nothing uploaded). failed: the photo is saved but the AI couldn't read it.
+ * refused: the file wasn't accepted (nothing uploaded). done: every field was read.
+ * partial: some fields were read; the rest are in `missing` and shown in red. failed: nothing could be read.
  */
-type ReceiptStatus = { state: "idle" | "uploading" | "reading" | "done" | "refused" | "failed"; label?: string; msg?: string };
+type ReceiptStatus = {
+  state: "idle" | "uploading" | "reading" | "done" | "partial" | "refused" | "failed";
+  label?: string;
+  msg?: string;
+  /** Fields the reader couldn't read and the user hasn't filled in yet: shown in red. */
+  missing?: ReadField[];
+};
 
 export function Tracker() {
   const s = useStore();
@@ -65,7 +76,19 @@ export function Tracker() {
     touched.current.add(k);
     setError("");
     setForm({ ...f, [k]: v });
+    // Filled in by hand: no longer red.
+    if (receipt.missing?.includes(k as ReadField)) setReceipt({ ...receipt, missing: receipt.missing.filter((m) => m !== k) });
   };
+  /** Red outline and note for a field the receipt reader couldn't read. */
+  const unread = (k: ReadField) => !!receipt.missing?.includes(k);
+  const redBox = (k: ReadField) =>
+    unread(k) ? { borderColor: "var(--accent)", boxShadow: "0 0 0 1px var(--accent)" } : undefined;
+  const redNote = (k: ReadField) =>
+    unread(k) ? (
+      <span id={`${FIELD_ID[k]}-unread`} className="mt-1 block text-[12px] font-normal text-accent">
+        Couldn&apos;t read this from the receipt: please fill it in.
+      </span>
+    ) : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -150,20 +173,31 @@ export function Tracker() {
       };
     });
     if (!stillHere) return;
-    // Couldn't read it: put the cursor where the user writes it by hand.
-    if (!(ok && reading.fils)) document.getElementById("desc")?.focus();
-    setReceipt(
-      ok && reading.fils
-        ? {
-            state: "done",
-            msg: reading.original
-              ? `Filled in from your receipt. The total was ${originalAmount(reading.original)}, converted to KD at today's rate${
-                  reading.original.rate ? ` (1 ${reading.original.currency} = ${reading.original.rate.toFixed(3)} KD)` : ""
-                }. Check it, then save.`
-              : "Filled in from your receipt. Check it, then save.",
-          }
-        : { state: "failed", msg: why },
-    );
+
+    // Whatever was read is filled in above; whatever wasn't (and the user hasn't typed) is marked red.
+    const read: Record<ReadField, boolean> = {
+      description: !!reading.merchant,
+      amount: !!reading.fils,
+      category: !!reading.category && s!.categories.includes(reading.category),
+      date: !!reading.date && reading.date <= t,
+    };
+    const missing = READ_FIELDS.filter((k) => !read[k] && !touched.current.has(k));
+    const converted = reading.original
+      ? ` The total was ${originalAmount(reading.original)}, converted to KD at today's rate${
+          reading.original.rate ? ` (1 ${reading.original.currency} = ${reading.original.rate.toFixed(3)} KD)` : ""
+        }.`
+      : "";
+    // Put the cursor in the first box the user has to type in. (Category and date are left alone: leaving
+    // a red one counts as "checked", so focusing them here would clear the red before the user sees it.)
+    const typeFirst = missing.find((k) => k === "description" || k === "amount");
+    if (typeFirst) document.getElementById(FIELD_ID[typeFirst])?.focus();
+    if (!missing.length) {
+      setReceipt({ state: "done", msg: `Filled in from your receipt.${converted} Check it, then save.` });
+    } else if (READ_FIELDS.some((k) => read[k])) {
+      setReceipt({ state: "partial", msg: converted.trim(), label: ok ? undefined : why, missing });
+    } else {
+      setReceipt({ state: "failed", msg: why, missing });
+    }
   }
 
   function removeReceipt() {
@@ -302,13 +336,18 @@ export function Tracker() {
                 value={f.description}
                 onChange={(e) => set("description", e.target.value)}
                 placeholder="Lunch at a café"
+                aria-invalid={unread("description") || undefined}
+                aria-describedby={unread("description") ? "desc-unread" : undefined}
+                  style={redBox("description")}
                 className={`${INPUT} mt-1 font-normal`}
               />
+              {redNote("description")}
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm font-medium">
                 Amount (KD)
                 <input
+                  id="amt"
                   value={f.amount}
                   onChange={(e) => set("amount", e.target.value)}
                   inputMode="decimal"
@@ -316,22 +355,48 @@ export function Tracker() {
                   min="0"
                   step="0.001"
                   placeholder="3.500"
+                  aria-invalid={unread("amount") || undefined}
+                  aria-describedby={unread("amount") ? "amt-unread" : undefined}
+                  style={redBox("amount")}
                   className={`${INPUT} mt-1 font-normal tabular-nums`}
                 />
+                {redNote("amount")}
               </label>
               <label className="block text-sm font-medium">
                 Category
-                <select value={f.category} onChange={(e) => set("category", e.target.value)} className={`${INPUT} mt-1 font-normal`}>
+                <select
+                  id="cat"
+                  value={f.category}
+                  onChange={(e) => set("category", e.target.value)}
+                  onBlur={() => unread("category") && set("category", f.category)}
+                  aria-invalid={unread("category") || undefined}
+                  aria-describedby={unread("category") ? "cat-unread" : undefined}
+                  style={redBox("category")}
+                  className={`${INPUT} mt-1 font-normal`}
+                >
                   {s.categories.map((c) => (
                     <option key={c}>{c}</option>
                   ))}
                 </select>
+                {redNote("category")}
               </label>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm font-medium">
                 Date
-                <input type="date" value={f.date} max={t} onChange={(e) => set("date", e.target.value)} className={`${INPUT} mt-1 font-normal`} />
+                <input
+                  id="date"
+                  type="date"
+                  value={f.date}
+                  max={t}
+                  onChange={(e) => set("date", e.target.value)}
+                  onBlur={() => unread("date") && set("date", f.date)}
+                  aria-invalid={unread("date") || undefined}
+                  aria-describedby={unread("date") ? "date-unread" : undefined}
+                  style={redBox("date")}
+                  className={`${INPUT} mt-1 font-normal`}
+                />
+                {redNote("date")}
               </label>
               <label className="block text-sm font-medium">
                 Paid with
@@ -501,10 +566,38 @@ function ReceiptMessage({ status }: { status: ReceiptStatus }) {
       </p>
     );
   }
+  if (status.state === "partial") {
+    return (
+      <p role="status" className="mt-3 rounded-md bg-soft p-2 text-[13px] text-ink">
+        <span className="font-semibold">Filled in what could be read.</span>{" "}
+        {status.missing?.length ? (
+          <>
+            The <span className="font-semibold text-accent">fields in red</span> couldn&apos;t be read: please fill them in
+            yourself.
+          </>
+        ) : (
+          "Check everything, then save."
+        )}
+        {status.msg && <span className="mt-1 block text-mute">{status.msg}</span>}
+        {status.label && (
+          <span className="mt-1 block text-mute">
+            <span className="font-medium text-ink">Why:</span> {status.label}
+          </span>
+        )}
+      </p>
+    );
+  }
   return (
     <p role="status" className="mt-3 rounded-md bg-soft p-2 text-[13px] text-ink">
-      <span className="font-semibold">Unable to read file, write it manually:</span> you pick the category or write the
-      description yourself below. Your photo is still attached.
+      <span className="font-semibold">Unable to read file, write it manually:</span>{" "}
+      {status.missing?.length ? (
+        <>
+          fill in the <span className="font-semibold text-accent">fields in red</span> yourself below.
+        </>
+      ) : (
+        "you pick the category or write the description yourself below."
+      )}{" "}
+      Your photo is still attached.
       {status.msg && (
         <span className="mt-1 block text-mute">
           <span className="font-medium text-ink">Why:</span> {status.msg}
