@@ -4,7 +4,7 @@
 -- After it: you must sign in to see anything, and each person only sees their own expenses,
 -- budget and receipt photos. Categories stay shared (only the admin can change them).
 
--- 1. Every expense belongs to one user. Existing rows go to the admin (the admin).
+-- 1. Every expense belongs to one user. Existing rows go to the first admin.
 alter table public.expenses add column if not exists user_id uuid references auth.users (id) on delete cascade default auth.uid();
 update public.expenses set user_id = (select user_id from public.admins order by created_at limit 1) where user_id is null;
 alter table public.expenses alter column user_id set not null;

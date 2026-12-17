@@ -18,7 +18,7 @@ Run `schema.sql`, then `admin.sql`, then `accounts.sql` (Supabase Dashboard → 
 **You need an account to use the website.** Anyone can create one (username + password that meets the standard below).
 Each person sees only their own expenses, budget and receipts. Categories are shared, and only the admin can change them.
 
-The artifact version ([`artifact/index.html`](artifact/index.html)) can't contact supabase.co itself.
+The artifact version (kept out of this repo, because it holds the project id and a demo login) can't contact supabase.co itself.
 It reads and saves through the viewer's own **Supabase connector** in Claude (tool `execute_sql`), so it shows the same data for someone who has that connector, which means only the owner.
 The connector has full database access, so every query the artifact sends is limited to the first admin's rows (`user_id` of the oldest `admins` row): it shows the admin's expenses and budget, never other users'.
 Anyone else gets the browser-only copy with the demo login.
@@ -218,7 +218,7 @@ On 13 Dec 2026 the `expenses` table was emptied and rebuilt with 10 realistic ro
 | Sun 13 Dec | Lunch at a café | 3.500 KD | Food | Apple Pay |
 | Sun 13 Dec | Uber | 2.000 KD | Transport | Credit card |
 
-Total: 56.050 KD. Monthly budget: 300.000 KD. One admin account (the admin), who owns all 10 rows.
+Total: 56.050 KD. Monthly budget: 300.000 KD. One admin account, which owns all 10 rows.
 
 ## Questions the data answers
 

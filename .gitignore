@@ -40,3 +40,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Never commit Supabase photos, links, usernames or passwords:
+# photos and screenshots (receipts, the database), and the artifact copy,
+# which holds the Supabase project id and a demo login.
+*.png
+*.jpg
+*.jpeg
+*.heic
+*.webp
+/artifact/
