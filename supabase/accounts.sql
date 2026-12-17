@@ -36,7 +36,9 @@ drop policy if exists expenses_own_delete on public.expenses;
 create policy expenses_own_select on public.expenses for select to authenticated using (user_id = (select auth.uid()));
 create policy expenses_own_insert on public.expenses for insert to authenticated with check (user_id = (select auth.uid()));
 create policy expenses_own_update on public.expenses for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
-create policy expenses_own_delete on public.expenses for delete to authenticated using (user_id = (select auth.uid()));
+-- Expenses with a receipt photo can't be deleted, for now (see section 7).
+create policy expenses_own_delete on public.expenses for delete to authenticated
+  using (user_id = (select auth.uid()) and receipt_path is null);
 
 drop policy if exists budgets_own_select on public.budgets;
 drop policy if exists budgets_own_insert on public.budgets;
@@ -110,3 +112,25 @@ alter table public.expenses add constraint expenses_receipt_path_check check (
   receipt_path is null
   or receipt_path ~ ('^' || user_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png)$')
 );
+
+-- 7. For now nobody can make a receipt photo disappear from the website: expenses that have a photo
+--    can't be deleted (policy above), and a saved photo can't be removed or swapped by users.
+--    The project owner can still do both in the Supabase dashboard.
+create or replace function public.keep_receipt_photo()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.receipt_path is not null
+     and new.receipt_path is distinct from old.receipt_path
+     and coalesce(auth.role(), '') in ('authenticated', 'anon') then
+    raise exception 'Receipt photos can''t be removed from an expense.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists keep_receipt_photo on public.expenses;
+create trigger keep_receipt_photo before update of receipt_path on public.expenses
+  for each row execute function public.keep_receipt_photo();

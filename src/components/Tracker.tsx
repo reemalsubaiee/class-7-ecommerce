@@ -58,6 +58,9 @@ export function Tracker() {
   const blank: Form = { description: "", amount: "", category: s.categories[0] ?? "Other", date: t, paidWith: "", receiptPath: "" };
   const f: Form = form ?? blank;
   const busyReceipt = receipt.state === "uploading" || receipt.state === "reading";
+  /** The photo already saved on the expense being edited: it can't be removed (for now). */
+  const savedPhoto = editingId ? (s.expenses.find((x) => x.id === editingId)?.receiptPath ?? "") : "";
+  const photoLocked = !!f.receiptPath && f.receiptPath === savedPhoto;
   const uploading = receipt.state === "uploading";
   const one = filter !== "All";
   const list = one ? s.expenses.filter((e) => e.category === filter) : s.expenses;
@@ -209,6 +212,7 @@ export function Tracker() {
   }
 
   function remove(e: Expense) {
+    if (e.receiptPath) return; // expenses with a receipt photo can't be deleted, for now
     const gone = deleteExpense(e.id);
     if (editingId === e.id) cancelEdit();
     if (!gone) return;
@@ -298,14 +302,18 @@ export function Tracker() {
                     <div className="space-y-1">
                       <p className="font-medium">🧾 Receipt attached</p>
                       <p className="text-[13px] text-mute">Tap the picture to see it full size.</p>
-                      <button
-                        type="button"
-                        onClick={removeReceipt}
-                        disabled={busyReceipt}
-                        className="text-[13px] text-mute underline disabled:opacity-40"
-                      >
-                        Remove
-                      </button>
+                      {photoLocked ? (
+                        <p className="text-[13px] text-mute">🔒 Saved receipt photos can&apos;t be removed.</p>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={removeReceipt}
+                          disabled={busyReceipt}
+                          className="text-[13px] text-mute underline disabled:opacity-40"
+                        >
+                          Remove
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -505,13 +513,22 @@ export function Tracker() {
                         <button onClick={() => edit(e)} className="min-h-11 px-2 text-sm text-primary hover:underline">
                           Edit
                         </button>
-                        <button
-                          onClick={() => remove(e)}
-                          className="min-h-11 px-2 text-sm text-mute hover:text-accent"
-                          aria-label={`Delete ${e.description}`}
-                        >
-                          Delete
-                        </button>
+                        {e.receiptPath ? (
+                          <span
+                            className="inline-flex min-h-11 items-center px-2 text-sm text-mute"
+                            title="Expenses with a receipt photo can't be deleted, for now."
+                          >
+                            🔒 Kept
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => remove(e)}
+                            className="min-h-11 px-2 text-sm text-mute hover:text-accent"
+                            aria-label={`Delete ${e.description}`}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </span>
                     </li>
                   ))}

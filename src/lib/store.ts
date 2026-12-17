@@ -301,9 +301,11 @@ export function updateExpense(id: string, patch: Partial<Omit<Expense, "id">>) {
   ]);
 }
 
+/** Deletes an expense. Expenses with a receipt photo can't be deleted, for now (the database refuses too). */
 export function deleteExpense(id: string): Expense | undefined {
   const s = read();
   const gone = s.expenses.find((e) => e.id === id);
+  if (!gone || gone.receiptPath) return undefined;
   persist({ ...s, expenses: s.expenses.filter((e) => e.id !== id) }, [() => db().from("expenses").delete().eq("id", id)]);
   return gone;
 }
@@ -388,10 +390,12 @@ export function loadSamples() {
 }
 
 /** Deletes all of the signed-in user's expenses (categories are shared, so they stay). */
+/** Deletes all of your own expenses except those with a receipt photo, which stay (for now). */
 export function clearAll() {
   const s = read();
-  persist(sync.mode === "local" ? { ...s, expenses: [], categories: DEFAULT_CATEGORIES } : { ...s, expenses: [] }, [
-    () => db().from("expenses").delete().not("id", "is", null),
+  const kept = s.expenses.filter((e) => e.receiptPath);
+  persist(sync.mode === "local" ? { ...s, expenses: kept, categories: DEFAULT_CATEGORIES } : { ...s, expenses: kept }, [
+    () => db().from("expenses").delete().is("receipt_path", null),
   ]);
 }
 

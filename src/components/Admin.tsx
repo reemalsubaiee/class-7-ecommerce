@@ -188,7 +188,7 @@ function Dashboard({ s, username }: { s: State; username: string }) {
             </h2>
             <p className="text-sm text-mute">
               {pending.kind === "clear"
-                ? "All of your own expenses will be deleted. Other people's expenses and the categories stay. This can't be undone."
+                ? "All of your own expenses will be deleted, except those with a receipt photo: those stay. Other people's expenses and the categories stay too. This can't be undone."
                 : (() => {
                     const n = s.expenses.filter((e) => e.category === pending.name).length;
                     return `Its ${n} expense${n === 1 ? "" : "s"} ${n === 1 ? "moves" : "move"} to “${FALLBACK_CATEGORY}”.`;
