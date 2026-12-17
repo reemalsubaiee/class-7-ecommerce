@@ -18,7 +18,7 @@ import {
   useStore,
   type Expense,
 } from "@/lib/store";
-import { RECEIPT_ACCEPT, ReceiptError, deleteReceipt, originalAmount, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
+import { RECEIPT_ACCEPT, ReceiptError, originalAmount, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
 import { supabaseConfigured } from "@/lib/supabase";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
@@ -202,9 +202,8 @@ export function Tracker() {
     }
   }
 
+  /** Takes the photo off this expense. The file itself stays in the bucket: for now nobody can delete pictures. */
   function removeReceipt() {
-    const saved = editingId ? s!.expenses.find((x) => x.id === editingId)?.receiptPath : null;
-    if (f.receiptPath && f.receiptPath !== saved) void deleteReceipt(f.receiptPath);
     setForm({ ...f, receiptPath: "" });
     setReceipt({ state: "idle" });
   }

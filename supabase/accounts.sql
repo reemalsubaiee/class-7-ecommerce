@@ -101,8 +101,8 @@ create policy receipts_own_select on storage.objects for select to authenticated
 -- No insert or update policy on purpose: users can't write to the bucket directly.
 -- Uploads go through the upload-receipt Edge Function, which checks the real file bytes
 -- (JPG or PNG, at most 5 MB) and then saves the file with the server key.
-create policy receipts_own_delete on storage.objects for delete to authenticated
-  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+-- No delete policy either, for now: nobody can delete pictures from the website or the API.
+-- (Only the project owner can, in the Supabase dashboard.)
 
 -- 6. An expense may only point to a receipt in its owner's own folder, named like the function names files.
 alter table public.expenses drop constraint if exists expenses_receipt_path_check;

@@ -47,7 +47,7 @@ Indexes: `expenses_date_idx` on `date`, and `expenses_user_date_idx` on `(user_i
 Receipt photos live in the Storage bucket **`receipts`**:
 
 - **Private.** There are no public links. The website shows each picture through a signed link made for its owner that expires after an hour.
-- **One folder per person**, named after their user id. Storage policies let you read, upload, replace and delete only inside your own folder.
+- **One folder per person**, named after their user id. You can only see pictures in your own folder. Any signed-in user can add pictures, but only through the `upload-receipt` function. **For now nobody can delete pictures** from the website or the API: there is no delete policy, and **Remove** on the form only takes the photo off that expense; the file stays in the bucket. Only the project owner can delete files, in the Supabase dashboard.
 - **JPG and PNG only, at most 5 MB.** The website checks the file's name, type, size and first bytes (so a renamed file is caught) and politely says no to anything else, without uploading it. The server checks again (see *Rules for images and passwords*).
 - The picked file is uploaded as it is. Its path is saved in the expense's `receipt_path`, and the picture shows in the form and as a small thumbnail next to the expense; tapping it opens it full size.
 
@@ -168,7 +168,7 @@ Tested on 15 Dec 2026 by calling the server directly with a valid sign-in, bypas
 | `budgets` | **only your own row** | **only your own row** (no delete) |
 | `categories` | everyone | **admins only** |
 | `admins` | an admin can see their own row | nobody directly (only `create_first_admin`) |
-| `receipts` bucket | **only files in your own folder** | upload: **only through `upload-receipt`** (no direct uploads); delete: only in your own folder |
+| `receipts` bucket | **only files in your own folder** | upload: **any signed-in user, only through `upload-receipt`** (no direct uploads); delete: **nobody, for now** |
 
 Signed-out visitors see nothing. Tested on 15 Dec 2026 by acting as each role: signed out saw 0 expenses, the admin saw all 10, and another user saw 0 and couldn't change any of the admin's rows. Listing the bucket with only the public key returned nothing.
 

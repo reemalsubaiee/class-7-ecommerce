@@ -157,13 +157,6 @@ export async function readReceipt(path: string): Promise<{ reading: ReceiptReadi
   return { reading: {}, ok: false, why: WHY.no_answer };
 }
 
-/** Removes a receipt photo that was attached but never saved with an expense. */
-export async function deleteReceipt(path: string) {
-  urls.delete(path);
-  listeners.forEach((l) => l());
-  await getSupabase()?.storage.from("receipts").remove([path]);
-}
-
 // ---------- showing private pictures ----------
 // The bucket is private, so each picture is shown through a signed link that expires.
 // Links are made in batches and reused until shortly before they expire.
