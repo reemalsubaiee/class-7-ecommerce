@@ -17,6 +17,8 @@ Run `schema.sql`, then `admin.sql`, then `accounts.sql` (Supabase Dashboard → 
 
 **You need an account to use the website.** Anyone can create one (username + password that meets the standard below).
 Each person sees only their own expenses, budget and receipts. Categories are shared, and only the admin can change them.
+**Profile pictures:** each user can add a JPG or PNG (up to 5 MB) on the Profile page. It goes through the `upload-avatar` edge function (same byte checks as receipts) into the private `avatars` bucket, under the user's own folder, and `profiles.avatar_path` points at the current one. Users see only their own picture; admins see everyone's. "Remove" only clears `avatar_path`: the file stays in the bucket, and nobody can upload to or delete from the bucket directly.
+
 **Expenses are locked once added for users:** they see their own expenses but can't edit or delete them. **Admins have full authority:** the Admin page lists everyone's expenses (with usernames, via `user_names()`) with Edit and Delete, and admins can see every receipt photo. Deleting an expense never deletes its photo file from the bucket. Renaming a category still updates its expenses, and deleting one moves them to "Other" (the database does both itself).
 
 The artifact version (kept out of this repo, because it holds the project id and a demo login) can't contact supabase.co itself.

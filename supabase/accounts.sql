@@ -194,3 +194,34 @@ as $$
 $$;
 revoke all on function public.user_names() from public, anon;
 grant execute on function public.user_names() to authenticated;
+
+-- 10. Profile pictures: a private "avatars" bucket and public.profiles (each user's current picture).
+--     Pictures are uploaded only through the upload-avatar edge function, which checks the file's bytes.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatars', 'avatars', false, 5242880, array['image/jpeg', 'image/png'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- See your own picture; admins see everyone's. No insert, update or delete for website users.
+drop policy if exists avatars_own_select on storage.objects;
+create policy avatars_own_select on storage.objects for select to authenticated
+  using (bucket_id = 'avatars' and ((storage.foldername(name))[1] = (select auth.uid())::text or (select public.is_admin())));
+
+create table if not exists public.profiles (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  avatar_path text check (avatar_path is null or avatar_path ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}\.(jpg|png)$'),
+  updated_at timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+
+drop policy if exists profiles_own_select on public.profiles;
+create policy profiles_own_select on public.profiles for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_admin()));
+
+-- A user may only clear their own picture (the file stays in the bucket). Setting one goes through upload-avatar.
+drop policy if exists profiles_own_clear on public.profiles;
+create policy profiles_own_clear on public.profiles for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()) and avatar_path is null);
+
+revoke all on public.profiles from anon;
+grant select, update (avatar_path, updated_at) on public.profiles to authenticated;

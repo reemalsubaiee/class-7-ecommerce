@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { removeAvatar, uploadAvatar, useAvatar } from "@/lib/avatars";
+import { RECEIPT_ACCEPT, ReceiptError } from "@/lib/receipts";
 import { PASSWORD_RULES, accountDates, changePassword, signOut, useAuth } from "@/lib/auth";
 import { dayLabel, kd, monthKey, sum, today, useStore, type Expense } from "@/lib/store";
 import { BTN_GHOST, BTN_PRI, BudgetMeter, Card, INPUT, Skeleton } from "./ui";
@@ -55,12 +57,7 @@ export function Profile() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="flex flex-wrap items-center gap-4">
-        <div
-          aria-hidden
-          className="grid h-16 w-16 place-items-center rounded-full bg-ink text-2xl font-semibold uppercase text-bg"
-        >
-          {auth.username.charAt(0)}
-        </div>
+        <ProfilePicture userId={auth.userId} username={auth.username} />
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[clamp(28px,4vw,40px)] font-semibold leading-tight tracking-tight">{auth.username}</h1>
           <p className="text-sm text-mute">
@@ -129,6 +126,86 @@ export function Profile() {
       {first && <p className="-mt-3 text-[13px] text-mute">First expense logged for {dayLabel(first)}.</p>}
 
       <PasswordCard username={auth.username} />
+    </div>
+  );
+}
+
+/** Avatar or initial, plus buttons to upload a new picture or take it off the profile. */
+export function AvatarImage({ userId, username, size = 96 }: { userId: string; username: string; size?: number }) {
+  const { url } = useAvatar(userId);
+  const box = { width: size, height: size };
+  if (url) {
+    // eslint-disable-next-line @next/next/no-img-element -- private signed link, not a static asset
+    return <img src={url} alt={`${username}'s profile picture`} style={box} className="shrink-0 rounded-full border border-line object-cover" />;
+  }
+  return (
+    <span
+      aria-hidden
+      style={{ ...box, fontSize: size * 0.4 }}
+      className="grid shrink-0 place-items-center rounded-full bg-ink font-semibold uppercase text-bg"
+    >
+      {username.charAt(0)}
+    </span>
+  );
+}
+
+function ProfilePicture({ userId, username }: { userId: string; username: string }) {
+  const { url } = useAvatar(userId);
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await uploadAvatar(userId, file);
+      setMsg({ ok: true, text: "Profile picture updated." });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof ReceiptError ? `${e.label}: ${e.message}` : "The picture couldn't be uploaded. Please try again." });
+    }
+    setBusy(false);
+    if (input.current) input.current.value = "";
+  }
+
+  async function remove() {
+    setBusy(true);
+    const err = await removeAvatar(userId);
+    setBusy(false);
+    setMsg(err ? { ok: false, text: err } : { ok: true, text: "Picture removed from your profile." });
+  }
+
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      <div className={busy ? "animate-pulse" : undefined}>
+        <AvatarImage userId={userId} username={username} />
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept={RECEIPT_ACCEPT}
+        className="sr-only"
+        id="avatar-file"
+        onChange={(e) => void pick(e.target.files?.[0])}
+        disabled={busy}
+      />
+      <div className="flex gap-2 text-[13px]">
+        <label htmlFor="avatar-file" className={`cursor-pointer text-primary hover:underline ${busy ? "pointer-events-none opacity-50" : ""}`}>
+          {busy ? "Uploading…" : url ? "Change photo" : "Add photo"}
+        </label>
+        {url && !busy && (
+          <button onClick={() => void remove()} className="text-mute hover:text-accent">
+            Remove
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] text-mute">JPG or PNG, up to 5 MB</p>
+      {msg && (
+        <p role={msg.ok ? "status" : "alert"} className={`max-w-56 text-center text-[12px] ${msg.ok ? "text-good" : "text-accent"}`}>
+          {msg.ok ? "✓" : "✕"} {msg.text}
+        </p>
+      )}
     </div>
   );
 }

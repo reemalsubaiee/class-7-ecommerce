@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useAuth } from "@/lib/auth";
+import { AvatarImage } from "./Profile";
 import { kd, monthKey, refresh, sum, today, useStore, useSync } from "@/lib/store";
 
 const NAV = [
@@ -64,8 +65,9 @@ function Account() {
   const auth = useAuth();
   if (auth.status !== "signed-in") return null;
   return (
-    <span>
-      <Link href="/profile" className="font-medium text-ink hover:underline" title="Your profile">
+    <span className="inline-flex items-center gap-1.5">
+      <Link href="/profile" className="inline-flex items-center gap-1.5 font-medium text-ink hover:underline" title="Your profile">
+        <AvatarImage userId={auth.userId} username={auth.username} size={24} />
         {auth.username}
       </Link>
       <button onClick={() => void signOut()} className="ml-2 text-primary underline">
