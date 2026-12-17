@@ -17,7 +17,7 @@ Run `schema.sql`, then `admin.sql`, then `accounts.sql` (Supabase Dashboard → 
 
 **You need an account to use the website.** Anyone can create one (username + password that meets the standard below).
 Each person sees only their own expenses, budget and receipts. Categories are shared, and only the admin can change them.
-**Expenses are locked once added:** there is no Edit button, and the database refuses changes. Renaming a category still updates its expenses, and deleting one moves them to "Other" (the database does both itself).
+**Expenses are locked once added for users:** they see their own expenses but can't edit or delete them. **Admins have full authority:** the Admin page lists everyone's expenses (with usernames, via `user_names()`) with Edit and Delete, and admins can see every receipt photo. Deleting an expense never deletes its photo file from the bucket. Renaming a category still updates its expenses, and deleting one moves them to "Other" (the database does both itself).
 
 The artifact version (kept out of this repo, because it holds the project id and a demo login) can't contact supabase.co itself.
 It reads and saves through the viewer's own **Supabase connector** in Claude (tool `execute_sql`), so it shows the same data for someone who has that connector, which means only the owner.
@@ -165,7 +165,7 @@ Tested on 15 Dec 2026 by calling the server directly with a valid sign-in, bypas
 
 | Table | Read | Add / change / delete |
 |---|---|---|
-| `expenses` | **only your own rows** (signed in) | add: **only your own rows**; change: **nobody** (locked once added); delete: **only your own rows without a receipt photo** |
+| `expenses` | **only your own rows**; admins: **everyone's** | add: **only your own rows**; change and delete: **admins only** (any row, with or without a photo) |
 | `budgets` | **only your own row** | **only your own row** (no delete) |
 | `categories` | everyone | **admins only** |
 | `admins` | an admin can see their own row | nobody directly (only `create_first_admin`) |

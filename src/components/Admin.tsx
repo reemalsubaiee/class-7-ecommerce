@@ -14,6 +14,7 @@ import {
   useStore,
   type State,
 } from "@/lib/store";
+import { AllExpenses } from "./AllExpenses";
 import { BTN, BTN_GHOST, BTN_PRI, Card, INPUT, Skeleton } from "./ui";
 
 export function Admin() {
@@ -34,7 +35,7 @@ export function Admin() {
       <Card className="mx-auto max-w-md space-y-2">
         <h1 className="text-[32px] font-semibold leading-tight">Admins only</h1>
         <p className="text-mute">
-          You&apos;re signed in as {auth.username}. Only the admin can manage categories. Your own expenses are on the Tracker page.
+          You&apos;re signed in as {auth.username}. Only the admin can manage categories and change or delete expenses. Your own expenses are on the Tracker page.
         </p>
       </Card>
     );
@@ -91,6 +92,8 @@ function Dashboard({ s, username }: { s: State; username: string }) {
           </Card>
         ))}
       </div>
+
+      <AllExpenses categories={s.categories} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <Card className="p-0">
@@ -188,7 +191,7 @@ function Dashboard({ s, username }: { s: State; username: string }) {
             </h2>
             <p className="text-sm text-mute">
               {pending.kind === "clear"
-                ? "All of your own expenses will be deleted, except those with a receipt photo: those stay. Other people's expenses and the categories stay too. This can't be undone."
+                ? "All of your own expenses will be deleted. Other people's expenses, the categories and the receipt photo files stay. This can't be undone."
                 : (() => {
                     const n = s.expenses.filter((e) => e.category === pending.name).length;
                     return `Its ${n} expense${n === 1 ? "" : "s"} ${n === 1 ? "moves" : "move"} to “${FALLBACK_CATEGORY}”.`;

@@ -19,6 +19,7 @@ import {
 } from "@/lib/store";
 import { RECEIPT_ACCEPT, ReceiptError, originalAmount, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
 import { supabaseConfigured } from "@/lib/supabase";
+import { useAuth } from "@/lib/auth";
 import { BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
 type Form = { description: string; amount: string; category: string; date: string; paidWith: string; receiptPath: string };
@@ -40,6 +41,9 @@ type ReceiptStatus = {
 
 export function Tracker() {
   const s = useStore();
+  const auth = useAuth();
+  /** Only admins can delete expenses; for everyone else they're locked once added. */
+  const isAdmin = auth.status === "signed-in" && auth.isAdmin;
   const [filter, setFilter] = useState<string>("All");
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState("");
@@ -187,7 +191,7 @@ export function Tracker() {
   }
 
   function remove(e: Expense) {
-    if (e.receiptPath) return; // expenses with a receipt photo can't be deleted, for now
+    if (!isAdmin) return; // expenses are locked for users once added
     const gone = deleteExpense(e.id);
     if (!gone) return;
     setUndo(gone);
@@ -418,7 +422,7 @@ export function Tracker() {
             <button className={`${BTN_PRI} w-full`} disabled={uploading}>
               Add expense
             </button>
-            <p className="text-center text-[12px] text-mute">🔒 Expenses are locked once added: check them before you add.</p>
+            <p className="text-center text-[12px] text-mute">🔒 Expenses are locked once added (only the admin can change them): check before you add.</p>
           </form>
         </Card>
 
@@ -470,12 +474,12 @@ export function Tracker() {
                       {e.receiptPath && <ReceiptPicture path={e.receiptPath} />}
                       <span className="font-semibold tabular-nums">{kd(e.fils)}</span>
                       <span className="flex">
-                        {e.receiptPath ? (
+                        {!isAdmin ? (
                           <span
                             className="inline-flex min-h-11 items-center px-2 text-sm text-mute"
-                            title="Expenses with a receipt photo can't be deleted, for now."
+                            title="Expenses are locked once added. Only the admin can change or delete them."
                           >
-                            🔒 Kept
+                            🔒 Locked
                           </span>
                         ) : (
                           <button
@@ -518,7 +522,7 @@ export function Tracker() {
 }
 
 /** A receipt photo from the private bucket. Opens full size in a new tab. */
-function ReceiptPicture({ path, big = false }: { path: string; big?: boolean }) {
+export function ReceiptPicture({ path, big = false }: { path: string; big?: boolean }) {
   const url = useReceiptUrl(path);
   const box = big ? "h-24 w-20" : "h-11 w-11";
   if (!url) {

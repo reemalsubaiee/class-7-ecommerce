@@ -219,7 +219,8 @@ export function refresh(): Promise<void> {
   const forUser = userId;
   refreshing ??= (async () => {
     const [ex, cats, budget] = await Promise.all([
-      sb.from("expenses").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
+      // Only your own expenses here, so totals and the budget stay personal (admins see everyone's on the Admin page).
+      sb.from("expenses").select("*").eq("user_id", forUser).order("date", { ascending: false }).order("created_at", { ascending: false }),
       sb.from("categories").select("name, position").order("position"),
       sb.from("budgets").select("monthly_budget").maybeSingle(),
     ]);
@@ -291,13 +292,13 @@ export function addExpense(e: Omit<Expense, "id" | "createdAt">) {
   persist({ ...s, expenses: [exp, ...s.expenses] }, [() => db().from("expenses").insert(toRow(exp))]);
 }
 
-// Expenses are locked once added: there is no updateExpense (the database refuses changes too).
+// Expenses are locked once added for users. Only admins can change or delete them (the database enforces it).
 
-/** Deletes an expense. Expenses with a receipt photo can't be deleted, for now (the database refuses too). */
+/** Deletes one of your own expenses (admins only; the photo file stays in the bucket). */
 export function deleteExpense(id: string): Expense | undefined {
   const s = read();
   const gone = s.expenses.find((e) => e.id === id);
-  if (!gone || gone.receiptPath) return undefined;
+  if (!gone) return undefined;
   persist({ ...s, expenses: s.expenses.filter((e) => e.id !== id) }, [() => db().from("expenses").delete().eq("id", id)]);
   return gone;
 }
@@ -381,14 +382,56 @@ export function loadSamples() {
   ]);
 }
 
-/** Deletes all of the signed-in user's expenses (categories are shared, so they stay). */
-/** Deletes all of your own expenses except those with a receipt photo, which stay (for now). */
+/** Deletes all of your own expenses (admins only). Other people's expenses and the photo files stay. */
 export function clearAll() {
   const s = read();
-  const kept = s.expenses.filter((e) => e.receiptPath);
-  persist(sync.mode === "local" ? { ...s, expenses: kept, categories: DEFAULT_CATEGORIES } : { ...s, expenses: kept }, [
-    () => db().from("expenses").delete().is("receipt_path", null),
+  persist(sync.mode === "local" ? { ...s, expenses: [], categories: DEFAULT_CATEGORIES } : { ...s, expenses: [] }, [
+    () => db().from("expenses").delete().eq("user_id", userId ?? ""),
   ]);
+}
+
+// ---------- admin: everyone's expenses ----------
+// The database only allows these for admins (is_admin()); for anyone else they return nothing or fail.
+
+export type AnyExpense = Expense & { userId: string; username: string };
+
+/** Every user's expenses, newest first, with each owner's username. */
+export async function loadAllExpenses(): Promise<{ rows: AnyExpense[]; error?: string }> {
+  const sb = getSupabase();
+  if (!sb) return { rows: [] };
+  const [ex, names] = await Promise.all([
+    sb.from("expenses").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
+    sb.rpc("user_names"),
+  ]);
+  if (ex.error || names.error) return { rows: [], error: "Couldn't load everyone's expenses. Please try again." };
+  const who = new Map((names.data as { user_id: string; username: string }[]).map((n) => [n.user_id, n.username]));
+  return {
+    rows: (ex.data as (ExpenseRow & { user_id: string })[]).map((r) => ({
+      ...fromRow(r),
+      userId: r.user_id,
+      username: who.get(r.user_id) ?? "unknown",
+    })),
+  };
+}
+
+/** Admin: changes any expense. Returns an error message, or null on success. */
+export async function adminUpdateExpense(e: AnyExpense): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return "Not connected.";
+  const { data, error } = await sb.from("expenses").update(toRow(e)).eq("id", e.id).select("id");
+  if (error || !data?.length) return "That change wasn't saved. Please try again.";
+  if (e.userId === userId) void refresh();
+  return null;
+}
+
+/** Admin: deletes any expense (its photo file stays in the bucket). Returns an error message, or null on success. */
+export async function adminDeleteExpense(e: AnyExpense): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return "Not connected.";
+  const { data, error } = await sb.from("expenses").delete().eq("id", e.id).select("id");
+  if (error || !data?.length) return "That expense wasn't deleted. Please try again.";
+  if (e.userId === userId) void refresh();
+  return null;
 }
 
 // ---------- dates & money ----------

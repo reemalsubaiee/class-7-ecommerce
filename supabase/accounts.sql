@@ -145,3 +145,52 @@ alter table public.expenses alter column category set default 'Other';
 alter table public.expenses drop constraint if exists expenses_category_fkey;
 alter table public.expenses add constraint expenses_category_fkey
   foreign key (category) references public.categories (name) on update cascade on delete set default;
+
+-- 9. Admins have full authority; users only see and add their own expenses.
+--    (Replaces the select/delete rules above and the photo trigger from section 7.)
+drop policy if exists expenses_own_select on public.expenses;
+create policy expenses_own_select on public.expenses for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_admin()));
+drop policy if exists expenses_own_delete on public.expenses;
+drop policy if exists expenses_admin_delete on public.expenses;
+create policy expenses_admin_delete on public.expenses for delete to authenticated
+  using ((select public.is_admin()));
+drop policy if exists expenses_admin_update on public.expenses;
+create policy expenses_admin_update on public.expenses for update to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
+
+create or replace function public.keep_receipt_photo()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.receipt_path is not null
+     and new.receipt_path is distinct from old.receipt_path
+     and coalesce(auth.role(), '') in ('authenticated', 'anon')
+     and not public.is_admin() then
+    raise exception 'Receipt photos can''t be removed from an expense.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+-- Admins can see every receipt photo; still nobody can delete photo files from the website.
+drop policy if exists receipts_admin_select on storage.objects;
+create policy receipts_admin_select on storage.objects for select to authenticated
+  using (bucket_id = 'receipts' and (select public.is_admin()));
+
+-- Usernames for the admin's "Everyone's expenses" list. Returns nothing for non-admins.
+create or replace function public.user_names()
+returns table (user_id uuid, username text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select u.id, split_part(u.email, '@', 1)
+  from auth.users u
+  where public.is_admin();
+$$;
+revoke all on function public.user_names() from public, anon;
+grant execute on function public.user_names() to authenticated;
