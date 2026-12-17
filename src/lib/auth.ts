@@ -125,3 +125,27 @@ export function passwordProblem(p: string): string | null {
   const broken = PASSWORD_RULES.find((r) => !r.test(p));
   return broken ? `Needs: ${broken.label.charAt(0).toLowerCase()}${broken.label.slice(1)}.` : null;
 }
+
+/** When the signed-in account was created and last signed in (ISO strings), for the profile page. */
+export async function accountDates(): Promise<{ createdAt: string | null; lastSignIn: string | null }> {
+  const { data } = (await getSupabase()?.auth.getUser()) ?? { data: { user: null } };
+  return { createdAt: data.user?.created_at ?? null, lastSignIn: data.user?.last_sign_in_at ?? null };
+}
+
+/**
+ * Changes the signed-in user's own password. Checks the current password first, so someone
+ * using an unattended signed-in browser can't change it. Returns an error message, or null.
+ */
+export async function changePassword(username: string, current: string, next: string): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return "Accounts need Supabase.";
+  if (!current) return "Enter your current password.";
+  const problem = passwordProblem(next);
+  if (problem) return problem;
+  if (next === current) return "Choose a new password that's different from the current one.";
+  const check = await sb.auth.signInWithPassword({ email: emailFor(username), password: current });
+  if (check.error) return "Your current password isn't right.";
+  const { error } = await sb.auth.updateUser({ password: next });
+  if (error) return "The password wasn't changed. Please try again.";
+  return null;
+}

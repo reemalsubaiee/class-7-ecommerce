@@ -8,6 +8,7 @@ import { kd, monthKey, refresh, sum, today, useStore, useSync } from "@/lib/stor
 const NAV = [
   { href: "/", label: "Tracker" },
   { href: "/insights", label: "Insights" },
+  { href: "/profile", label: "Profile" },
   { href: "/admin", label: "Admin" },
 ];
 
@@ -64,7 +65,9 @@ function Account() {
   if (auth.status !== "signed-in") return null;
   return (
     <span>
-      {auth.username}
+      <Link href="/profile" className="font-medium text-ink hover:underline" title="Your profile">
+        {auth.username}
+      </Link>
       <button onClick={() => void signOut()} className="ml-2 text-primary underline">
         Sign out
       </button>
