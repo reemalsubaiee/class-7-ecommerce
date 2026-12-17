@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   addExpense,
   biggest,
@@ -12,7 +12,6 @@ import {
   restoreExpense,
   sum,
   today,
-  updateExpense,
   PAYMENT_METHODS,
   isPaymentMethod,
   useStore,
@@ -20,7 +19,7 @@ import {
 } from "@/lib/store";
 import { RECEIPT_ACCEPT, ReceiptError, originalAmount, readReceipt, receiptProblem, uploadReceipt, useReceiptUrl } from "@/lib/receipts";
 import { supabaseConfigured } from "@/lib/supabase";
-import { BTN_GHOST, BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
+import { BTN_PRI, BudgetMeter, BudgetStatus, Card, INPUT, Skeleton } from "./ui";
 
 type Form = { description: string; amount: string; category: string; date: string; paidWith: string; receiptPath: string };
 /** The fields the receipt reader fills in, in the order they appear on the form. */
@@ -43,13 +42,17 @@ export function Tracker() {
   const s = useStore();
   const [filter, setFilter] = useState<string>("All");
   const [form, setForm] = useState<Form | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [undo, setUndo] = useState<Expense | null>(null);
   const [receipt, setReceipt] = useState<ReceiptStatus>({ state: "idle" });
   /** Fields the user changed themself since picking a receipt: the AI never overwrites those. */
   const touched = useRef(new Set<keyof Form>());
-  const undoTimer = useRef<number | undefined>(undefined);
+  // The "Undo" bar disappears 6 seconds after the last delete.
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
 
   if (!s) return <Skeleton />;
 
@@ -58,9 +61,6 @@ export function Tracker() {
   const blank: Form = { description: "", amount: "", category: s.categories[0] ?? "Other", date: t, paidWith: "", receiptPath: "" };
   const f: Form = form ?? blank;
   const busyReceipt = receipt.state === "uploading" || receipt.state === "reading";
-  /** The photo already saved on the expense being edited: it can't be removed (for now). */
-  const savedPhoto = editingId ? (s.expenses.find((x) => x.id === editingId)?.receiptPath ?? "") : "";
-  const photoLocked = !!f.receiptPath && f.receiptPath === savedPhoto;
   const uploading = receipt.state === "uploading";
   const one = filter !== "All";
   const list = one ? s.expenses.filter((e) => e.category === filter) : s.expenses;
@@ -108,36 +108,11 @@ export function Tracker() {
       receiptPath: f.receiptPath || null,
     };
     if (uploading) return setError("Wait a moment: the receipt photo is still uploading.");
-    if (editingId) updateExpense(editingId, data);
-    else addExpense(data);
-    setEditingId(null);
+    // Expenses are locked once added: there is no editing.
+    addExpense(data);
     setReceipt({ state: "idle" });
     setForm({ description: "", amount: "", category: f.category, date: f.date, paidWith: f.paidWith, receiptPath: "" });
     document.getElementById("desc")?.focus();
-  }
-
-  function edit(e: Expense) {
-    setEditingId(e.id);
-    setError("");
-    setReceipt({ state: "idle" });
-    setForm({
-      description: e.description,
-      amount: (e.fils / 1000).toFixed(3),
-      category: e.category,
-      date: e.date,
-      paidWith: e.paidWith ?? "",
-      receiptPath: e.receiptPath ?? "",
-    });
-    const el = document.getElementById("desc");
-    el?.focus();
-    el?.scrollIntoView({ block: "center" });
-  }
-
-  function cancelEdit() {
-    setEditingId(null);
-    setForm(null);
-    setError("");
-    setReceipt({ state: "idle" });
   }
 
   /** Check the file, upload it, then fill in the form from what the receipt reader finds. */
@@ -214,11 +189,8 @@ export function Tracker() {
   function remove(e: Expense) {
     if (e.receiptPath) return; // expenses with a receipt photo can't be deleted, for now
     const gone = deleteExpense(e.id);
-    if (editingId === e.id) cancelEdit();
     if (!gone) return;
     setUndo(gone);
-    window.clearTimeout(undoTimer.current);
-    undoTimer.current = window.setTimeout(() => setUndo(null), 6000);
   }
 
   return (
@@ -293,7 +265,7 @@ export function Tracker() {
       <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
         <Card className="lg:sticky lg:top-20">
           <form onSubmit={submit} className="space-y-3" noValidate>
-            <h2 className="text-lg font-semibold">{editingId ? "Edit expense" : "Add an expense"}</h2>
+            <h2 className="text-lg font-semibold">Add an expense</h2>
             {supabaseConfigured && (
               <div className="rounded-lg border border-dashed border-line p-3 text-sm">
                 {f.receiptPath ? (
@@ -302,18 +274,14 @@ export function Tracker() {
                     <div className="space-y-1">
                       <p className="font-medium">🧾 Receipt attached</p>
                       <p className="text-[13px] text-mute">Tap the picture to see it full size.</p>
-                      {photoLocked ? (
-                        <p className="text-[13px] text-mute">🔒 Saved receipt photos can&apos;t be removed.</p>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={removeReceipt}
-                          disabled={busyReceipt}
-                          className="text-[13px] text-mute underline disabled:opacity-40"
-                        >
-                          Remove
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={removeReceipt}
+                        disabled={busyReceipt}
+                        className="text-[13px] text-mute underline disabled:opacity-40"
+                      >
+                        Remove
+                      </button>
                     </div>
                   </div>
                 ) : (
@@ -447,16 +415,10 @@ export function Tracker() {
                 ✕ {error}
               </p>
             )}
-            <div className="flex gap-2">
-              <button className={`${BTN_PRI} flex-1`} disabled={uploading}>
-                {editingId ? "Save changes" : "Add expense"}
-              </button>
-              {editingId && (
-                <button type="button" onClick={cancelEdit} className={BTN_GHOST}>
-                  Cancel
-                </button>
-              )}
-            </div>
+            <button className={`${BTN_PRI} w-full`} disabled={uploading}>
+              Add expense
+            </button>
+            <p className="text-center text-[12px] text-mute">🔒 Expenses are locked once added: check them before you add.</p>
           </form>
         </Card>
 
@@ -487,9 +449,7 @@ export function Tracker() {
                   {items.map((e) => (
                     <li
                       key={e.id}
-                      className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-3 first:border-t-0 ${
-                        editingId === e.id ? "bg-primary/10" : ""
-                      }`}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-3 first:border-t-0"
                     >
                       <div className="min-w-0 flex-1 basis-40">
                         <p className="truncate">
@@ -510,9 +470,6 @@ export function Tracker() {
                       {e.receiptPath && <ReceiptPicture path={e.receiptPath} />}
                       <span className="font-semibold tabular-nums">{kd(e.fils)}</span>
                       <span className="flex">
-                        <button onClick={() => edit(e)} className="min-h-11 px-2 text-sm text-primary hover:underline">
-                          Edit
-                        </button>
                         {e.receiptPath ? (
                           <span
                             className="inline-flex min-h-11 items-center px-2 text-sm text-mute"

@@ -35,7 +35,7 @@ drop policy if exists expenses_own_update on public.expenses;
 drop policy if exists expenses_own_delete on public.expenses;
 create policy expenses_own_select on public.expenses for select to authenticated using (user_id = (select auth.uid()));
 create policy expenses_own_insert on public.expenses for insert to authenticated with check (user_id = (select auth.uid()));
-create policy expenses_own_update on public.expenses for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+-- No update policy: expenses are locked once added (see section 8).
 -- Expenses with a receipt photo can't be deleted, for now (see section 7).
 create policy expenses_own_delete on public.expenses for delete to authenticated
   using (user_id = (select auth.uid()) and receipt_path is null);
@@ -134,3 +134,14 @@ $$;
 drop trigger if exists keep_receipt_photo on public.expenses;
 create trigger keep_receipt_photo before update of receipt_path on public.expenses
   for each row execute function public.keep_receipt_photo();
+
+-- 8. Expenses are locked once added: users can't change them (no update policy above).
+--    Category changes still reach them through the database itself: renaming a category
+--    cascades, and deleting one moves its expenses to "Other".
+insert into public.categories (name, position)
+values ('Other', coalesce((select max(position) + 1 from public.categories), 0))
+on conflict (name) do nothing;
+alter table public.expenses alter column category set default 'Other';
+alter table public.expenses drop constraint if exists expenses_category_fkey;
+alter table public.expenses add constraint expenses_category_fkey
+  foreign key (category) references public.categories (name) on update cascade on delete set default;

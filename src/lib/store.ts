@@ -291,15 +291,7 @@ export function addExpense(e: Omit<Expense, "id" | "createdAt">) {
   persist({ ...s, expenses: [exp, ...s.expenses] }, [() => db().from("expenses").insert(toRow(exp))]);
 }
 
-export function updateExpense(id: string, patch: Partial<Omit<Expense, "id">>) {
-  const s = read();
-  const before = s.expenses.find((e) => e.id === id);
-  if (!before) return;
-  const after = { ...before, ...patch, sample: false };
-  persist({ ...s, expenses: s.expenses.map((e) => (e.id === id ? after : e)) }, [
-    () => db().from("expenses").update(toRow(after)).eq("id", id),
-  ]);
-}
+// Expenses are locked once added: there is no updateExpense (the database refuses changes too).
 
 /** Deletes an expense. Expenses with a receipt photo can't be deleted, for now (the database refuses too). */
 export function deleteExpense(id: string): Expense | undefined {
@@ -313,7 +305,7 @@ export function deleteExpense(id: string): Expense | undefined {
 export function restoreExpense(e: Expense) {
   const s = read();
   if (s.expenses.some((x) => x.id === e.id)) return;
-  persist({ ...s, expenses: [e, ...s.expenses] }, [() => db().from("expenses").upsert(toRow(e))]);
+  persist({ ...s, expenses: [e, ...s.expenses] }, [() => db().from("expenses").insert(toRow(e))]);
 }
 
 export function setMonthlyBudget(fils: number) {
@@ -371,7 +363,7 @@ export function deleteCategory(name: string) {
     },
     [
       () => db().from("categories").upsert({ name: FALLBACK_CATEGORY, position: categories.indexOf(FALLBACK_CATEGORY) }),
-      () => db().from("expenses").update({ category: FALLBACK_CATEGORY }).eq("category", name),
+      // The database moves this category's expenses to "Other" itself (expenses are locked for users).
       () => db().from("categories").delete().eq("name", name),
     ],
   );
