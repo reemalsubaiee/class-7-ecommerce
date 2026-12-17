@@ -394,18 +394,22 @@ export function clearAll() {
 // The database only allows these for admins (is_admin()); for anyone else they return nothing or fail.
 
 export type AnyExpense = Expense & { userId: string; username: string };
+export type AppUser = { userId: string; username: string };
+export type AllData = { rows: AnyExpense[]; users: AppUser[]; error?: string };
 
-/** Every user's expenses, newest first, with each owner's username. */
-export async function loadAllExpenses(): Promise<{ rows: AnyExpense[]; error?: string }> {
+/** Every user's expenses, newest first, with each owner's username, plus every registered user. */
+export async function loadAllExpenses(): Promise<AllData> {
   const sb = getSupabase();
-  if (!sb) return { rows: [] };
+  if (!sb) return { rows: [], users: [] };
   const [ex, names] = await Promise.all([
     sb.from("expenses").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
     sb.rpc("user_names"),
   ]);
-  if (ex.error || names.error) return { rows: [], error: "Couldn't load everyone's expenses. Please try again." };
-  const who = new Map((names.data as { user_id: string; username: string }[]).map((n) => [n.user_id, n.username]));
+  if (ex.error || names.error) return { rows: [], users: [], error: "Couldn't load everyone's expenses. Please try again." };
+  const list = names.data as { user_id: string; username: string }[];
+  const who = new Map(list.map((n) => [n.user_id, n.username]));
   return {
+    users: list.map((n) => ({ userId: n.user_id, username: n.username })),
     rows: (ex.data as (ExpenseRow & { user_id: string })[]).map((r) => ({
       ...fromRow(r),
       userId: r.user_id,

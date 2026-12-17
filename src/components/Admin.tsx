@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { signOut, useAuth } from "@/lib/auth";
 import {
   FALLBACK_CATEGORY,
@@ -8,12 +8,15 @@ import {
   clearAll,
   deleteCategory,
   kd,
+  loadAllExpenses,
   loadSamples,
   renameCategory,
   sum,
   useStore,
+  type AllData,
   type State,
 } from "@/lib/store";
+import { AdminDashboard } from "./AdminDashboard";
 import { AllExpenses } from "./AllExpenses";
 import { BTN, BTN_GHOST, BTN_PRI, Card, INPUT, Skeleton } from "./ui";
 
@@ -48,9 +51,16 @@ function Dashboard({ s, username }: { s: State; username: string }) {
   const [catError, setCatError] = useState("");
   const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null);
   const [pending, setPending] = useState<null | { kind: "delete"; name: string } | { kind: "clear" }>(null);
+  const [all, setAll] = useState<AllData | null>(null);
 
-  const days = new Set(s.expenses.map((e) => e.date)).size;
-  const total = sum(s.expenses);
+  const reload = useCallback(async () => setAll(await loadAllExpenses()), []);
+  useEffect(() => {
+    let live = true;
+    void loadAllExpenses().then((res) => live && setAll(res));
+    return () => {
+      live = false;
+    };
+  }, [s.expenses]); // your own changes on this page (samples, delete all) refresh it too
 
   function add(e: FormEvent) {
     e.preventDefault();
@@ -79,21 +89,9 @@ function Dashboard({ s, username }: { s: State; username: string }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {[
-          ["Expenses logged", String(s.expenses.length)],
-          ["All-time total", kd(total)],
-          ["Days with spending", String(days)],
-          ["Average per day", kd(days ? Math.round(total / days) : 0)],
-        ].map(([label, value]) => (
-          <Card key={label}>
-            <p className="text-sm text-mute">{label}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-          </Card>
-        ))}
-      </div>
+      <AdminDashboard rows={all?.rows ?? null} users={all?.users ?? []} />
 
-      <AllExpenses categories={s.categories} />
+      <AllExpenses categories={s.categories} rows={all?.rows ?? null} loadError={all?.error ?? ""} reload={reload} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <Card className="p-0">

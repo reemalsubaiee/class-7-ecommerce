@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   PAYMENT_METHODS,
   adminDeleteExpense,
@@ -8,7 +8,6 @@ import {
   dayLabel,
   isPaymentMethod,
   kd,
-  loadAllExpenses,
   parseKd,
   sum,
   today,
@@ -24,32 +23,26 @@ type Draft = { description: string; amount: string; category: string; date: stri
  * Users can't change or delete expenses; the database lets only admins do it.
  * Deleting an expense never deletes its receipt photo file from the bucket.
  */
-export function AllExpenses({ categories }: { categories: string[] }) {
-  const [rows, setRows] = useState<AnyExpense[] | null>(null);
-  const [error, setError] = useState("");
+export function AllExpenses({
+  categories,
+  rows,
+  loadError,
+  reload,
+}: {
+  categories: string[];
+  rows: AnyExpense[] | null;
+  loadError: string;
+  reload: () => Promise<void>;
+}) {
+  const [actionError, setError] = useState("");
+  const error = actionError || loadError;
   const [who, setWho] = useState("Everyone");
   const [editing, setEditing] = useState<{ id: string; draft: Draft } | null>(null);
   const [editError, setEditError] = useState("");
   const [confirm, setConfirm] = useState<AnyExpense | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function load() {
-    const res = await loadAllExpenses();
-    setRows(res.rows);
-    setError(res.error ?? "");
-  }
-
-  useEffect(() => {
-    let live = true;
-    void loadAllExpenses().then((res) => {
-      if (!live) return;
-      setRows(res.rows);
-      setError(res.error ?? "");
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
+  const load = reload;
 
   const users = [...new Set((rows ?? []).map((r) => r.username))].sort();
   const shown = (rows ?? []).filter((r) => who === "Everyone" || r.username === who);
@@ -87,6 +80,7 @@ export function AllExpenses({ categories }: { categories: string[] }) {
     setBusy(false);
     if (err) return setEditError(err);
     setEditing(null);
+    setError("");
     await load();
   }
 
@@ -95,7 +89,7 @@ export function AllExpenses({ categories }: { categories: string[] }) {
     const err = await adminDeleteExpense(e);
     setBusy(false);
     setConfirm(null);
-    if (err) setError(err);
+    setError(err ?? "");
     await load();
   }
 
